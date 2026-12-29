@@ -60,6 +60,59 @@ priv fn literal(s: str) -> bool {
     s.starts_with("type ") || s.starts_with("type, ") || s.starts_with("type: ") || s.starts_with("dictate ") || s.starts_with("write exactly ")
 }
 
+// Index of the quote closing the one at `open`, or the length when unclosed.
+priv fn closing(s: str, open: u64) -> u64 {
+    for i in open + 1..s.len() {
+        if s.byte(i) == 34 && s.byte(i - 1) != 92 { return i }
+    }
+    s.len()
+}
+
+priv fn quoted(s: str) -> bool {
+    s.len() >= 2 && s.starts_with("\"") && closing(s, 0) == s.len() - 1
+}
+
+priv fn unquote(s: str) -> str {
+    if quoted(s) {
+        let body = s[1..s.len()-1].clone()
+        return body.replace("\\\"", "\"")
+    }
+    s.clone()
+}
+
+// Length of `type "text"` when a command boundary follows the closing quote,
+// otherwise 0. Anything else after `type` is dictation.
+priv fn quoted_type(s: str) -> u64 {
+    if !literal(s) { return 0 }
+    let at = s.find("\"") ?? s.len()
+    if at == s.len() { return 0 }
+    let before = s[0..at].trim()
+    if before != "type" && before != "type," && before != "type:" && before != "dictate" && before != "write exactly" && !before.starts_with("type #") { return 0 }
+    let end = closing(s, at)
+    if end == s.len() { return 0 }
+    let tail = s[end+1..s.len()].clone()
+    let rest = tail.trim()
+    if rest.is_empty() || tail.starts_with(",") || tail.starts_with(".") || tail.starts_with("\n") || rest.starts_with("then ") || rest.starts_with("and ") { return end + 1 }
+    0
+}
+
+// First occurrence of a separator that is not inside a pair of quotes.
+priv fn boundary(s: str, sep: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 34 {
+            let end = closing(s, i)
+            if end < s.len() {
+                i = end + 1
+                continue
+            }
+        }
+        if s.byte(i) == sep.byte(0) && s[i..s.len()].starts_with(sep) { return i }
+        i = i + 1
+    }
+    s.len()
+}
+
 priv fn step(raw: str, x: i32, y: i32) -> str {
     let t = raw.trim()
     let s = lower(t)
@@ -69,7 +122,7 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
             if s.starts_with("type #") && body.contains(" \"") && body.ends_with("\"") && !body.contains("\n") {
                 return "type $body"
             }
-            return "type ${std.json.encode(body.clone())}"
+            return "type ${std.json.encode(unquote(body.clone()))}"
         }
     }
     while s.ends_with(".") || s.ends_with("!") || s.ends_with("?") || s.ends_with(",") {
@@ -82,8 +135,8 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
     let key = shortcut(s)
     if !key.is_empty() { return "press $key" }
     if s == "click" || s == "click here" { return "click $x $y" }
-    if s == "double click" || s == "double-click" { return "double $x $y" }
-    if s == "right click" || s == "right-click" { return "click $x $y right" }
+    if s == "double click" || s == "double-click" || s == "double click here" { return "double $x $y" }
+    if s == "right click" || s == "right-click" || s == "right click here" { return "click $x $y right" }
     if s == "stop" || s == "cancel" { return "@stop" }
     if s == "again" || s == "do that again" { return "@again" }
     if s == "read screen" || s == "read the screen" || s == "list controls" { return "@read" }
@@ -106,18 +159,25 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
         let k = s[6..s.len()].trim()
         return "press ${chord(k)}"
     }
-    if s.starts_with("find ") {
-        let target = t[5..s.len()].trim()
-        return "press cmd+f\ntype ${std.json.encode(target)}"
+    for p in ["find ", "search for "] {
+        if s.starts_with(p) {
+            let target = unquote(t[p.len()..s.len()].trim())
+            return "press cmd+f\ntype ${std.json.encode(target)}"
+        }
     }
-    for p in ["click on ", "click ", "focus ", "point at ", "point to ", "show me ", "circle ", "highlight "] {
+    for p in ["double click on ", "double click ", "double-click on ", "double-click ", "right click on ", "right click ", "right-click on ", "right-click ", "click on ", "click ", "focus ", "point at ", "point to ", "show me ", "circle ", "highlight "] {
         if s.starts_with(p) {
             let label = t[p.len()..s.len()].trim()
             if label.is_empty() { return "" }
 
-            let op = if p == "focus " { "focus" } else if p.starts_with("click") { "click" }
+            let op = if p.starts_with("double") { "double" } else if p.starts_with("right") { "right" }
+                else if p == "focus " { "focus" } else if p.starts_with("click") { "click" }
                 else if p == "circle " { "circle" } else if p == "highlight " { "highlight" } else { "point" }
-            if label.starts_with("#") || (label.byte(0) >= 48 && label.byte(0) <= 57 && label.contains(" ")) {
+            let point = label.byte(0) >= 48 && label.byte(0) <= 57 && label.contains(" ")
+            if label.starts_with("#") || point {
+                // Freefall only double or right clicks coordinates.
+                if op == "right" { return if point { "click $label right" } else { "" } }
+                if op == "double" && !point { return "" }
                 return "$op $label"
             }
             if lower(label).starts_with("the ") { label = label[4..label.len()].trim() }
@@ -141,9 +201,24 @@ priv fn plan(text: str, x: i32, y: i32) -> str {
         let end = t.len()
         let next = end
         // Dictated content stays literal even when it resembles another instruction.
-        if !literal(folded) {
+        // Quoting it marks where it ends.
+        let typed = quoted_type(folded)
+        if typed > 0 {
+            end = typed
+            let rest = folded[typed..t.len()].clone()
+            while !rest.is_empty() && (rest.starts_with(",") || rest.starts_with(".") || rest.starts_with(" ") || rest.starts_with("\n")) {
+                rest = rest[1..rest.len()].clone()
+            }
+            for sep in ["and then ", "then ", "and "] {
+                if rest.starts_with(sep) {
+                    rest = rest[sep.len()..rest.len()].clone()
+                    break
+                }
+            }
+            next = t.len() - rest.len()
+        } else if !literal(folded) {
             for sep in [" and then ", " then ", " and ", ". ", "\n"] {
-                let i = folded.find(sep) ?? t.len()
+                let i = boundary(folded, sep)
                 if i < end { end = i; next = i + sep.len() }
             }
         }
@@ -175,4 +250,29 @@ test "spoken key names and articles" {
     assert plan("click the Save button",0,0) == "@name click \"Save\""
     assert plan("Open Notes. Type hello.",0,0) == "open \"Notes\"\ntype \"hello.\""
     assert plan("type #hashtag",0,0) == "type \"#hashtag\""
+}
+
+test "quoted typing ends at its closing quote" {
+    assert plan("Type \"Hi and then\" then press Command L", 0, 0) == "type \"Hi and then\"\npress cmd+l"
+    assert plan("type \"a\", press return", 0, 0) == "type \"a\"\npress return"
+    assert plan("type \"a\". Then scroll down.", 3, 4) == "type \"a\"\nscroll 3 4 0 360"
+    assert plan("type \"Hello.\"", 0, 0) == "type \"Hello.\""
+    assert plan("type #2 \"invoice\" and press enter", 0, 0) == "type #2 \"invoice\"\npress enter"
+    assert plan("type \"to be\" or not and press return", 0, 0) == "type \"\\\"to be\\\" or not and press return\""
+    assert plan("type say \"hi\" and press return", 0, 0) == "type \"say \\\"hi\\\" and press return\""
+}
+
+test "search" {
+    assert plan("Search for invoices.", 0, 0) == "press cmd+f\ntype \"invoices\""
+    assert plan("search for \"cats and dogs\" then press enter", 0, 0) == "press cmd+f\ntype \"cats and dogs\"\npress enter"
+    assert plan("Open Safari and search for Blood then press return", 0, 0) == "open \"Safari\"\npress cmd+f\ntype \"Blood\"\npress return"
+}
+
+test "spoken multi-step pointer actions" {
+    assert plan("Click File then focus the Name and double click on Report", 0, 0) == "@name click \"File\"\n@name focus \"Name\"\n@name double \"Report\""
+    assert plan("Right-click the Archive button and then scroll up.", 5, 6) == "@name right \"Archive\"\nscroll 5 6 0 -360"
+    assert plan("click \"Terms and Conditions\" then scroll down", 1, 2) == "@name click \"Terms and Conditions\"\nscroll 1 2 0 360"
+    assert plan("double click 10 20 then right click 30 40", 0, 0) == "double 10 20\nclick 30 40 right"
+    assert plan("double click here", 7, 8) == "double 7 8"
+    assert plan("right click #3", 0, 0) == ""
 }

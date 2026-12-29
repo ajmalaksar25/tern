@@ -10,7 +10,7 @@ mkdir -p "$app/MacOS" "$app/Resources"
 bash build-swift.sh
 nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -Osize -whole-module-optimization -parse-as-library \
   -I build -I .deps/asr/include -import-objc-header mac/Bridge.h \
-  mac/{Agent,Desktop,Speech,App}.swift build/Freefall{Core,Client}.o build/libslip.a \
+  mac/{Agent,Desktop,Speech,HUD,Library,App}.swift build/Freefall{Core,Client}.o build/libslip.a \
   .deps/asr/target/release/libtinyasr.a -Xlinker -dead_strip -o "$app/MacOS/Slipstream"
 strip -x "$app/MacOS/Slipstream"
 cp mac/Info.plist "$app/"

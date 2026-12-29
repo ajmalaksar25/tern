@@ -1,29 +1,38 @@
-# Local verification
+# Local verification for Slipstream 0.2
 
-Measured 30 December 2026 on the owner's Apple silicon Mac running macOS 27.3. Results are local observations rather than performance guarantees.
+Measured on 30 December 2026 on this Apple silicon Mac running macOS 27.3. These are local observations. Freefall source and test assets came from revision `07f946267b24154658c5506bef07ae13e83a074e`.
 
-## Shipping footprint
+## Local Wispr Flow replay
 
-- 4,264,768 bytes for the executable. The installed bundle uses 42.7 MiB on disk, including the English/Russian/Ukrainian INT4 weights and Silero VAD.
-- The ZIP is 37,262,657 bytes (35.5 MiB). For context the upstream [Freefall 0.4.0 release](https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0) lists a 149,816,479-byte macOS DMG. The packaging and features differ. Freefall's [local speech options](https://github.com/walidboulanouar/freefall/blob/07f946267b24154658c5506bef07ae13e83a074e/README.md) download their weights separately.
-- The installed menu-bar process measured 38.3 MiB resident after launch and 0.0% CPU at an idle sample. After opening the panel and submitting Stop, RSS was 82 MiB and macOS reported 29.9 MiB physical footprint via vmmap. RSS includes shared mappings. Neither value includes separate Apple Intelligence service processes.
+The test selected the 100 newest matching recordings by row ID with English language detection, 16 kHz mono PCM16 WAV audio and nonempty raw ASR references. Total audio was 941.62 seconds, containing 2,916 reference words. This is a convenience sample from one speaker. The recognizers share no ground truth. Wispr can also make mistakes.
 
-## Performance
+The read-only query retrieved only audio and raw speech recognition text. An isolated Swift test executable accepted PCM on a pipe and ran the same converter and streaming TinyASR code as the app. The executable did not link desktop execution, history, the language model or the Blood router. Neither the microphone nor desktop actions were used for this replay. No recordings or transcripts were exported or committed.
 
-Medians from three fresh processes on the same machine. Commands used were `/usr/bin/time -l build/slip bench`, `PYTHONPATH=.deps/freefall/src PYTHONDONTWRITEBYTECODE=1 /usr/bin/time -l python3 tests/baseline.py` and `/usr/bin/time -l build/slip dry-run --audio build/command.aiff`.
+| Decoding | Word edits | Word disagreement | Exact clips | Empty | Decoder time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hold to talk, greedy | 312 | 10.70% | 30 | 0 | 94.49 s |
+| Hold to talk, beam 4 | 282 | 9.67% | 41 | 0 | 98.27 s |
+| Live mode, beam 4 | 286 | 9.81% | 40 | 0 | 110.01 s |
 
-| Test | Median time | Median process peak RSS |
-| --- | ---: | ---: |
-| 80,000 instant commands through the Blood bridge | 33.9 ms | 23.5 MiB |
-| Same 80,000 requests to Freefall's Python instant matcher | 257.0 ms | 24.0 MiB |
-| TinyASR cold process, 1.39 seconds of synthetic speech through dry-run | 150 ms | 87.4 MiB |
+The first two runs informed the choice of beam 4 as the default. They used the release-to-submit path, which finalizes each recording. For live mode the test appended 3.6 seconds of digital silence per clip and counted only turns produced before finalization. There were 124 turns for 100 recordings and no additional turns from the final flush. Word disagreement uses the sum of word-level Levenshtein distances divided by total reference words after case folding, removing apostrophes and splitting into word tokens. Live scoring joins a clip’s turns, so the score does not penalize misplaced boundaries. It does not measure command success. Use hold-to-talk for uninterrupted dictation.
 
-The router timings cover the in-process loops, excluding startup. Each repeats the same eight commands 10,000 times. All 80,000 matched on both sides. The Swift host calls Blood and returns command lines. The upstream matcher returns Python intent objects. The measured 7.6× difference applies only to these routes. Neither benchmark times desktop events, remote planning, or a full Freefall session. The audio time includes process startup, model loading, decoding and plan validation. No comparative whole-app CPU or memory result was established.
+Decoder times cover conversion and speech processing in an accelerated replay, including added silence where applicable. They exclude loading the shared model, database access, scoring, audio capture, the GUI and planning. Live replay took 0.117 seconds per second of original audio. The full 100-clip live test peaked at 460.4 MiB RSS as reported by `/usr/bin/time -l` on the Python runner with its Swift child. Long dictation can use substantially more memory than quick commands.
 
-## Functional evidence
+A five-minute digital silence test ran in 0.103 seconds of decoding with 82.3 MiB process peak RSS. Before suppressing prolonged silent buffers the same test took 3.118 seconds and peaked at 105.8 MiB. Appending a spoken command to the silence yielded exactly one turn before finalization. These numbers exclude microphone hardware and GUI updates. Real room noise can keep the encoder active.
 
-- Blood check, all six unit tests and lint passed. Signature verification passed for the built and installed app. The installed bundle matched the build byte for byte. ZIP integrity passed.
-- All 11 synthetic English utterances produced the expected actions, including Click, Copy, Paste, New tab, Undo, Double click, Command L and Open TextEdit. These are regression cases from one installed system voice. They do not measure real-world speech accuracy.
-- Freefall's native FixtureApp accepted accessibility insertion of “invoice” and an accessibility Search press. The observed window showed results. A spoken “Click invoice result two” selected control 4 and the label changed to “Opened invoice result 2”. The drawing controller accepted a circle at control 5. The local model selected control 5 and stopped when “Opened invoice result 3” appeared. A separate window-description request correctly returned all three labels without executing actions.
-- The installed app opened its text panel, accepted text via accessibility and dismissed the panel on Return. Pointer movement, right and double clicks, drag, scroll, key chords, held keys, text, points, circles, arrows and clear passed native dry-run event planning. An invalid coordinate and mutation in Guide were rejected.
-- Live microphone capture, physical global shortcuts, real user takeover during an action, visual alignment of annotations, long-running autonomous work and coverage across other apps and displays remain unverified. No account, browser session or external messaging workflow was used as a test target.
+## App and command costs
+
+- The executable is 4,558,080 bytes. The installed bundle uses 43.0 MiB on disk, including the INT4 speech weights and Silero VAD. The ZIP is 37,401,538 bytes (35.7 MiB). For context, the [Freefall 0.4.0 release](https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0) listed a 149,816,479-byte macOS DMG. The features and packaging differ. Freefall's [local speech weights](https://github.com/walidboulanouar/freefall/blob/07f946267b24154658c5506bef07ae13e83a074e/README.md) are separate.
+- The running app with the idle pill measured 46.4 MiB RSS, 18.5 MiB physical footprint in vmmap, and 0.0% CPU at one idle sample. After exercising the library and interrupting a task, physical footprint measured 50.1 MiB. These measures exclude Apple Intelligence services.
+- The final routing check processed 80,000 requests in 37.8 ms through Blood and 256.7 ms in Freefall's Python instant matcher. Both matched all repeated commands. This comparison is limited to eight direct requests repeated 10,000 times, excluding process launch, speech and desktop work.
+- The upstream [pause.wav](https://github.com/walidboulanouar/freefall/blob/07f946267b24154658c5506bef07ae13e83a074e/tests/fixtures/voice-bench/pause.wav) drove a real Freefall FixtureApp search in three cold CLI runs. Speech decoding, Blood routing, accessible field insertion and a Search press took 0.52, 0.49 and 0.48 seconds wall time. Median process peak RSS was 92.8 MiB. A separate process verified the results after every run. These times include CLI launch and greedy file decoding. They exclude fixture startup and the separate verification process.
+- Freefall’s own speed harness uses a simulated desktop, STT, planner and decision latencies. There is no equivalent full-session speedup claim.
+
+## Functional checks
+
+- Blood check, 10 tests and lint passed. Both installed and built bundles passed signature verification and compared byte for byte. ZIP integrity passed.
+- All 11 generated utterances in the file decoder suite and all 11 in the streaming release suite routed correctly. Four spoken requests in one continuous stream with two-second gaps yielded four separate actions before finalization in both speed settings. The first request was “Open Calculator, then press Command N.” The English model sometimes heard “Command Al” for Command L, which the shortcut parser handles.
+- The native library test exercised history opt-in, deletion, workflow persistence, case-insensitive lookup, invocation and shortcut persistence in an isolated preferences suite. It rendered History, Workflows, Settings and the idle and listening strips using synthetic text. The installed app's actual accessibility controls opened the library, switched sections, displayed settings, opened the command box and accepted a five-second wait. Stop interrupted the wait and History displayed Stopped. A relaunch cleared the test entry.
+- A recording event sink verified cancellation of input, drag rollback and release of held buttons and keys. A dry-run workflow also tested repeated steps and cancellation. Dry-run checks covered pointer movement, single, double and right clicks, dragging, scrolling, typing, held keys, shortcuts, points, circles and arrows. Invalid coordinates and a mutation in Guide were rejected.
+- A three-line background workflow filled the test app’s field, pressed Search and opened result one. A synthetic spoken command opened result two. Guide drew a circle at result three. The on-device planner opened result three, then completed a separate request to refresh and open result one. Both completion labels were checked from fresh accessibility observations. The window description returned all three result labels.
+- The physical microphone, audio device switching, physical hotkeys, cursor alignment across displays, interruption during real hardware input and long-running work in other applications remain unverified. Live mode has turn boundaries and one previous exchange for context. It can split long requests or mishear speech. The test suite does not establish full Skydive or Freefall parity.

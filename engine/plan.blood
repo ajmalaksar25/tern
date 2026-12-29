@@ -21,6 +21,7 @@ priv fn shortcut(s: str) -> str {
         "switch apps" => "cmd+tab",
         "full screen" => "cmd+ctrl+f",
         "find" => "cmd+f",
+        "open the find bar" => "cmd+f",
         "next tab" => "ctrl+tab",
         "previous tab" => "ctrl+shift+tab",
         "new tab" => "cmd+t",
@@ -53,7 +54,10 @@ priv fn chord(s: str) -> str {
     k = k.replace("page down", "pagedown").replace("page up", "pageup").replace("forward delete", "forwarddelete")
     if k.starts_with("the ") { k = k[4..k.len()].clone() }
     if k.ends_with(" key") { k = k[0..k.len()-4].clone() }
-    k.replace(",", "").replace(" ", "+")
+    // Spoken letter names from the streaming English recognizer.
+    k = k.replace(",", "").replace(" ", "+")
+    if k.ends_with("+al") || k.ends_with("+el") { return "${k[0..k.len()-2]}l" }
+    k
 }
 
 priv fn literal(s: str) -> bool {
@@ -98,6 +102,7 @@ priv fn quoted_type(s: str) -> u64 {
 
 // First occurrence of a separator that is not inside a pair of quotes.
 priv fn boundary(s: str, sep: str) -> u64 {
+    if !s.contains("\"") { return s.find(sep) ?? s.len() }
     let i: u64 = 0
     while i < s.len() {
         if s.byte(i) == 34 {
@@ -113,16 +118,16 @@ priv fn boundary(s: str, sep: str) -> u64 {
     s.len()
 }
 
-priv fn step(raw: str, x: i32, y: i32) -> str {
+priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     let t = raw.trim()
     let s = lower(t)
     for p in ["type ", "type, ", "type: ", "dictate ", "write exactly "] {
         if s.starts_with(p) {
-            let body = t[p.len()..t.len()]
+            let body = t[p.len()..t.len()].clone()
             if s.starts_with("type #") && body.contains(" \"") && body.ends_with("\"") && !body.contains("\n") {
                 return "type $body"
             }
-            return "type ${std.json.encode(unquote(body.clone()))}"
+            return "type ${std.json.encode(unquote(body))}"
         }
     }
     while s.ends_with(".") || s.ends_with("!") || s.ends_with("?") || s.ends_with(",") {
@@ -141,6 +146,8 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
     if s == "again" || s == "do that again" { return "@again" }
     if s == "read screen" || s == "read the screen" || s == "list controls" { return "@read" }
     if s == "clear drawings" { return "clear" }
+    if s == "scroll down a bit more" { return "scroll $x $y 0 180" }
+    if s == "scroll up a bit more" { return "scroll $x $y 0 -180" }
     if s == "scroll down" { return "scroll $x $y 0 360" }
     if s == "scroll up" { return "scroll $x $y 0 -360" }
     if s == "scroll left" { return "scroll $x $y -360 0" }
@@ -155,6 +162,7 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
             return "open ${std.json.encode(name)}"
         }
     }
+    if s == "press search" || s == "press the search button" { return "@name click \"Search\"" }
     if s.starts_with("press ") && !s.starts_with("press #") {
         let k = s[6..s.len()].trim()
         return "press ${chord(k)}"
@@ -162,6 +170,10 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
     for p in ["find ", "search for "] {
         if s.starts_with(p) {
             let target = unquote(t[p.len()..s.len()].trim())
+            // A named Search button means the app's own field, not Cmd-F.
+            if p == "search for " && (rest.starts_with("press search") || rest.starts_with("click search") || rest.starts_with("press the search button") || rest.starts_with("click the search button")) {
+                return "@search ${std.json.encode(target)}"
+            }
             return "press cmd+f\ntype ${std.json.encode(target)}"
         }
     }
@@ -222,7 +234,7 @@ priv fn plan(text: str, x: i32, y: i32) -> str {
                 if i < end { end = i; next = i + sep.len() }
             }
         }
-        let a = step(t[0..end], x, y)
+        let a = step(t[0..end], x, y, folded[next..folded.len()])
         if a.is_empty() { return "" }
         lines.push(move a)
         t = t[next..t.len()].trim()
@@ -243,6 +255,7 @@ test "compound and recognition punctuation" {
 }
 
 test "spoken key names and articles" {
+    assert plan("Press Command Al.",0,0) == "press cmd+l"
     assert plan("Okay, type: test and press enter",0,0) == "type \"test and press enter\""
     assert plan("Press Command, L.",0,0) == "press cmd+l"
     assert plan("Press the page down key",0,0) == "press pagedown"
@@ -263,6 +276,8 @@ test "quoted typing ends at its closing quote" {
 }
 
 test "search" {
+    assert plan("Search for Jev, then press Search.",0,0) == "@search \"Jev\"\n@name click \"Search\""
+    assert plan("Open the find bar...",0,0) == "press cmd+f"
     assert plan("Search for invoices.", 0, 0) == "press cmd+f\ntype \"invoices\""
     assert plan("search for \"cats and dogs\" then press enter", 0, 0) == "press cmd+f\ntype \"cats and dogs\"\npress enter"
     assert plan("Open Safari and search for Blood then press return", 0, 0) == "open \"Safari\"\npress cmd+f\ntype \"Blood\"\npress return"

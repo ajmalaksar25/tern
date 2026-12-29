@@ -61,7 +61,8 @@ struct Screen {
     }
 }
 
-@MainActor final class Ink {
+@MainActor final class Ink: NSObject, AVSpeechSynthesizerDelegate {
+    var onIdle: (() -> Void)?
     static let shared = Ink()
     private var activeOverlay: DrawOverlayController?
     private var timer: Timer?
@@ -70,8 +71,12 @@ struct Screen {
     var active: Bool { activeOverlay != nil || speaker?.isSpeaking == true }
 
     func speak(_ text: String) {
-        if speaker == nil { speaker = AVSpeechSynthesizer() }
+        if speaker == nil { speaker = AVSpeechSynthesizer(); speaker?.delegate = self }
         speaker?.speak(AVSpeechUtterance(string: text))
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in if !self.active { self.onIdle?() } }
     }
 
     func clear() {
@@ -121,11 +126,32 @@ struct Screen {
                     self.activeOverlay = nil
                     t.invalidate()
                     self.timer = nil
+                    if !self.active { self.onIdle?() }
                 }
             }
         }
         timer = t
         RunLoop.main.add(t, forMode: .common)
+    }
+}
+
+// Check cancellation between native events. Freefall rolls an interrupted
+// drag back to its origin and releases held buttons and keys via this poster.
+final class InterruptiblePoster: EventPoster {
+    private let downstream: EventPoster
+    private var origin: (Double?, Double?)?
+    private var pointer: (Double?, Double?)?
+
+    init(_ downstream: EventPoster) { self.downstream = downstream }
+
+    func post(_ e: OSEvent, to target: PostTarget) throws {
+        if Task.isCancelled, e.kind != .keyUp && e.kind != .mouseUp {
+            guard e.kind == .mouseDrag, let origin, origin == (e.x, e.y) else { throw CancellationError() }
+        }
+        try downstream.post(e, to: target)
+        if e.x != nil && e.y != nil { pointer = (e.x, e.y) }
+        if e.kind == .mouseDown { origin = pointer }
+        if e.kind == .mouseUp { origin = nil }
     }
 }
 
@@ -138,10 +164,12 @@ final class Desktop {
     let mode: InputMode
     var screen = Screen()
     var lastRead = ""
+    var onAction: ((String, CGPoint?) -> Void)?
 
     init(_ mode: InputMode, _ target: String?) {
         self.mode = mode
-        executor = Executor(mode: mode, targetApp: target)
+        let poster = mode == .drive || mode == .background ? InterruptiblePoster(CGEventPoster()) : nil
+        executor = Executor(mode: mode, targetApp: target, poster: poster)
         let p = Displays.pointer
         let display = Displays.containing(p) ?? Displays.main
         map = Mapping(shotW: Int(display.widthPt), shotH: Int(display.heightPt), display: display)
@@ -180,7 +208,17 @@ final class Desktop {
             if !candidate.isEmpty { id = candidate }
         }
         if id == "?" { throw Problem("Several controls match \(label). List controls and specify #N.") }
-        if !id.isEmpty { return "\(op) #\(id)" }
+        if !id.isEmpty {
+            if op == "right" || op == "double" {
+                guard let index = Int(id), let entry = screen.entries[index],
+                      let center = entry.snapshot.center, let pt = map.toShot(center.x, center.y),
+                      screen.pid == executor.elementApp(), ElementReader.snapshot(entry.ref) == entry.snapshot else {
+                    throw Problem("Target moved or is off display. Refresh the controls.")
+                }
+                return op == "right" ? "click \(pt.x) \(pt.y) right" : "double \(pt.x) \(pt.y)"
+            }
+            return "\(op) #\(id)"
+        }
         guard executor.targetApp == nil, mode != .background, CGPreflightScreenCaptureAccess() else {
             throw Problem("No visible control named \(label)")
         }
@@ -190,6 +228,7 @@ final class Desktop {
         let hits = words.filter { $0.0.localizedCaseInsensitiveCompare(label) == .orderedSame }
         guard hits.count == 1, let hit = hits.first, let pt = map.toShot(hit.1.x,hit.1.y),
               screen.pid == executor.elementApp() else { throw Problem("No unique visible label for \(label)") }
+        if op == "right" { return "click \(pt.x) \(pt.y) right" }
         if op == "circle" || op == "highlight" { return "circle \(pt.x) \(pt.y) 28" }
         return "\(op == "focus" ? "click" : op) \(pt.x) \(pt.y)"
     }
@@ -201,6 +240,12 @@ final class Desktop {
         if let id = cmd.element, screen.entries[id] == nil { _ = observe() }
         let entry = cmd.element.flatMap { screen.entries[$0] }
         if cmd.element != nil && entry == nil { throw Problem("Missing control. Refresh with list controls.") }
+        if let onAction {
+            let center = entry?.snapshot.center ?? cmd.point.map { map.toGlobal(Double($0.x), Double($0.y)) }
+            let label = entry?.info.title ?? entry?.info.label ?? ""
+            onAction("\(cmd.verb.capitalized) \(label)", center.map { CGPoint(x: $0.x, y: $0.y) })
+        }
+        try Task.checkCancellation()
         if mode != .dryRun {
             if cmd.isShow {
                 try await Ink.shared.draw(cmd, mapping: map, element: entry?.ref)
@@ -230,8 +275,10 @@ final class Desktop {
         if case .open = cmd, mode == .drive, let app = result.observed["opened_app"],
            Apps.frontmost?.localizedName != app {
             guard let opened = Apps.find(app), opened.activate() else { throw Problem("Could not bring \(app) forward") }
-            if Apps.frontmost?.processIdentifier != opened.processIdentifier {
-                throw Problem("Waiting for \(app) to come forward. No keys sent.")
+            let deadline = ContinuousClock.now + .seconds(3)
+            while Apps.frontmost?.processIdentifier != opened.processIdentifier {
+                guard ContinuousClock.now < deadline else { throw Problem("Waiting for \(app) to come forward. No keys sent.") }
+                try await Task.sleep(for: .milliseconds(40))
             }
         }
         return via

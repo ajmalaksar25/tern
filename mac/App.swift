@@ -54,12 +54,14 @@ import Carbon
         if a.first == "--app", a.count >= 2 { target = a[1]; a.removeFirst(2) }
         let planner = a.first == "--planner"
         let raw = a.first == "--lines"
-        if planner || raw { a.removeFirst() }
+        let workflow = a.first == "--workflow"
+        if planner || raw || workflow { a.removeFirst() }
         let text: String
         if a.first == "--audio", a.count == 2 { text = try Speech.transcribe(a[1]); print("Heard: \(text)") }
         else { text = a.joined(separator: " ") }
         let agent = Agent(mode: mode, target: target) { print($0) }
-        _ = try await agent.run(text, forcePlanner: planner, raw: raw)
+        if workflow { _ = try await agent.workflow(text) }
+        else { _ = try await agent.run(text, forcePlanner: planner, raw: raw) }
         if mode == .guide { try await Task.sleep(for: .seconds(5)) }
     }
 }
@@ -70,10 +72,21 @@ import Carbon
     private let status = NSMenuItem()
     private let input = NSTextField()
     private let tap = UserInputTap(clock: SessionClock())
-    private var key: EventHotKeyRef?
-    private var textKey: EventHotKeyRef?
+    private let library = CommandLibrary()
+    private let hud = VoiceHUD()
+    private var shortcuts: [EventHotKeyRef] = []
+    private var listeningID = UUID()
+    private var live = false
+    private var context = ""
+    private var current = ""
+    private var lastWorkflow = false
+    private var lastOutput = "No results yet"
+    private var prior: NSRunningApplication?
+    private var liveMenu: NSMenuItem!
+    private var typeMenu: NSMenuItem!
+    private var pillMenu: NSMenuItem!
     private lazy var panel: NSPanel = {
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 64),
+        let p = VoicePanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 64),
                         styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
         p.title = "Slipstream"
         p.isReleasedWhenClosed = false
@@ -87,6 +100,7 @@ import Carbon
         input.action = #selector(submit)
         p.contentView?.addSubview(input)
         p.center()
+        OwnWindows.setKind(p.windowNumber, "command box")
         return p
     }()
     private var mic: Microphone?
@@ -95,16 +109,26 @@ import Carbon
     private var previous = ""
     private var turn = UUID()
     private var held = false
-    private var feedback = ""
     private var monitoring = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Slipstream")
         item.menu = menu
+        Ink.shared.onIdle = { [weak self] in
+            guard let self, self.mic == nil && self.worker == nil else { return }
+            self.stopMonitoring()
+        }
         menu.autoenablesItems = false
         status.isEnabled = false
         menu.addItem(status)
-        add("Type a command…    ⌃⌥Return", #selector(typeCommand))
+        typeMenu = add("Type a command…", #selector(typeCommand))
+        liveMenu = add("Start live mode", #selector(toggleLive))
+        add("History…", #selector(history))
+        add("Workflows…", #selector(workflows))
+        add("Settings…", #selector(settings))
+        pillMenu = add("Show floating controls", #selector(togglePill))
+        hud.visibleAtRest = !UserDefaults.standard.bool(forKey: "hidePill")
+        pillMenu.state = hud.visibleAtRest ? .on : .off
         add("Show last result…", #selector(details))
         add("Stop and clear drawings", #selector(stop))
         menu.addItem(.separator())
@@ -118,12 +142,19 @@ import Carbon
         add("Quit Slipstream", #selector(quit))
         tap.agentBusy = { [weak self] in self?.worker != nil }
         tap.onDecision = { [weak self] decision, event in
-            if decision == .interrupt && event.kind == .flagsChanged && event.flags == 0 { return }
+            if decision == .interrupt && event.kind == .flagsChanged {
+                if event.flags == 0 { return }
+                // Carbon delivers the live toggle after its modifiers.
+                if let self, self.live {
+                    self.interrupt()
+                    self.hud.update(.listening, "Listening", live: true)
+                    return
+                }
+            }
             self?.stop()
         }
         tap.onEscape = { [weak self] in
-            guard let self, self.worker != nil || self.held || self.input.window?.isVisible == true else { return }
-            self.stop()
+            self?.stop()
         }
         var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
@@ -137,14 +168,66 @@ import Carbon
             MainActor.assumeIsolated {
                 if id.id == 1 { controller.talk(down) }
                 else if id.id == 2 && down { controller.typeCommand() }
+                else if id.id == 3 && down { controller.toggleLive() }
             }
             return noErr
         }, 2, &specs, Unmanaged.passUnretained(self).toOpaque(), nil)
-        let code = RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey),
-                                       EventHotKeyID(signature: 0x534c4950, id: 1), GetApplicationEventTarget(), 0, &key)
-        RegisterEventHotKey(UInt32(kVK_Return), UInt32(controlKey | optionKey),
-                            EventHotKeyID(signature: 0x534c4950, id: 2), GetApplicationEventTarget(), 0, &textKey)
-        show(code == noErr ? "Hold ⌃⌥Space to talk" : "Shortcut unavailable. Type a command.")
+        library.onRun = { [weak self] text, workflow in
+            self?.stop()
+            self?.restoreFocus()
+            self?.execute(text, workflow: workflow)
+        }
+        library.onType = { [weak self] in self?.typeCommand() }
+        library.onSettings = { [weak self] in self?.registerShortcuts() }
+        library.onPermissions = { [weak self] in self?.permissions() }
+        hud.toggle = { [weak self] in self?.toggleLive() }
+        hud.type = { [weak self] in self?.typeCommand() }
+        hud.library = { [weak self] in self?.history() }
+        hud.cancel = { [weak self] in self?.stop() }
+        hud.details = { [weak self] in self?.details() }
+        registerShortcuts()
+        hud.update(.idle)
+    }
+
+    private func registerShortcuts() {
+        for key in shortcuts { UnregisterEventHotKey(key) }
+        shortcuts.removeAll()
+        let flags = [controlKey | optionKey, cmdKey | optionKey, controlKey | shiftKey][library.shortcutIndex]
+        for (index, code) in [kVK_Space, kVK_Return, kVK_ANSI_L].enumerated() {
+            var ref: EventHotKeyRef?
+            if RegisterEventHotKey(UInt32(code), UInt32(flags), EventHotKeyID(signature: 0x534c4950, id: UInt32(index + 1)),
+                                   GetApplicationEventTarget(), 0, &ref) == noErr, let ref { shortcuts.append(ref) }
+        }
+        typeMenu.title = "Type a command…    \(library.modifiers)Return"
+        updateLiveMenu()
+        show(shortcuts.count == 3 ? "Hold \(library.modifiers)Space to talk" : "Shortcut conflict. Change keys in Settings.")
+    }
+
+    private func updateLiveMenu() {
+        liveMenu.title = (live ? "Stop" : "Start") + " live mode    \(library.modifiers)L"
+    }
+
+    @objc private func togglePill() {
+        hud.visibleAtRest.toggle()
+        UserDefaults.standard.set(!hud.visibleAtRest, forKey: "hidePill")
+        pillMenu.state = hud.visibleAtRest ? .on : .off
+        if hud.phase == .idle { hud.update(.idle) }
+    }
+
+    @objc private func settings() { openLibrary("Settings") }
+    @objc private func workflows() { openLibrary("Workflows") }
+    @objc private func history() { openLibrary("History") }
+
+    private func openLibrary(_ section: String) {
+        stop()
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() { prior = app }
+        library.show(section)
+    }
+
+    private func restoreFocus() {
+        let restore = NSApp.isActive
+        if library.visible || restore { library.dismiss() }
+        if restore { prior?.activate() }
     }
 
     @discardableResult private func add(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -156,7 +239,6 @@ import Carbon
     private func show(_ text: String, icon: String = "") {
         item.button?.title = icon
         item.button?.toolTip = text
-        feedback = text
         status.title = text.split(separator: "\n").first.map(String.init) ?? "Ready"
         status.title = status.title.prefix(45) + (status.title.count > 45 ? "…" : "")
     }
@@ -169,13 +251,13 @@ import Carbon
     @objc private func details() {
         let alert = NSAlert()
         alert.messageText = "Slipstream"
-        alert.informativeText = feedback
+        alert.informativeText = lastOutput
         alert.runModal()
     }
     @objc private func permissions() {
         let alert = NSAlert()
         alert.messageText = "Mac permissions"
-        alert.informativeText = "Choose a permission to set up. Accessibility controls apps. Input Monitoring detects takeover. Screen Recording enables visual text recognition. Voice uses the microphone only while you hold ⌃⌥Space. Reopen after changing permissions."
+        alert.informativeText = "Choose a permission to set up. Accessibility controls apps. Input Monitoring detects takeover. Screen Recording enables visual text recognition. Voice listens while you hold the talk shortcut or until you end live mode. Reopen after changing permissions."
         for title in ["Accessibility", "Microphone", "Input Monitoring", "Screen Recording", "Cancel"] { alert.addButton(withTitle: title) }
         switch alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue {
         case 0: _ = AXPermission.check(prompt: true)
@@ -186,11 +268,12 @@ import Carbon
         }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        typeCommand()
+        history()
         return false
     }
     @objc private func typeCommand() {
-        if worker != nil || held { stop() }
+        stop()
+        restoreFocus()
         panel.title = "Slipstream · " + mode.rawValue
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(input)
@@ -208,71 +291,182 @@ import Carbon
         if !monitoring && (CGPreflightListenEventAccess() || AXPermission.trusted) { monitoring = tap.start() }
     }
 
+    @objc private func toggleLive() {
+        if live { stop() } else { startListening(continuous: true) }
+    }
+
+    private func startListening(continuous: Bool) {
+        stop()
+        restoreFocus()
+        guard MicStreamer.permission == .authorized else {
+            failure("Allow microphone access in Settings, then try again.")
+            AVCaptureDevice.requestAccess(for: .audio) { _ in }
+            return
+        }
+        live = continuous
+        held = !continuous
+        updateLiveMenu()
+        let id = listeningID
+        // Speech callbacks arrive in order on the decoder queue. A stopped
+        // session can never deliver late drafts or actions into the next one.
+        let deliver: (@escaping (MenuController) -> Void) -> Void = { [weak self] body in
+            DispatchQueue.main.async {
+                guard let self, self.listeningID == id else { return }
+                body(self)
+            }
+        }
+        let next: ((String) -> Void)? = continuous ? { text in
+            deliver { $0.execute(text) }
+        } : nil
+        do {
+            mic = try Microphone(accurate: library.accurate, level: { level in
+                deliver { c in
+                    if c.hud.phase == .listening {
+                        c.hud.levels.removeFirst()
+                        c.hud.levels.append(level)
+                    }
+                }
+            }, partial: { text in
+                deliver { c in
+                    guard c.mic != nil else { return }
+                    if c.live { c.interrupt() }
+                    c.hud.update(.listening, text, live: c.live)
+                }
+            }, turn: next, failure: { error in
+                deliver { c in c.stop(); c.failure(error.localizedDescription) }
+            })
+            monitor()
+            hud.levels = Array(repeating: 0, count: hud.levels.count)
+            hud.update(.listening, "Listening", live: live)
+            show(live ? "Live mode" : "Listening", icon: " ●")
+        } catch { stop(); failure(error.localizedDescription) }
+    }
+
     private func talk(_ down: Bool) {
         if down {
-            guard !held else { return }
-            stop()
-            held = true
-            guard MicStreamer.permission == .authorized else {
-                show("Enable the microphone, then hold ⌃⌥Space")
-                AVCaptureDevice.requestAccess(for: .audio) { _ in }
-                return
-            }
-            do { mic = try Microphone(); monitor(); show("Listening…", icon: " ●") }
-            catch { show(error.localizedDescription, icon: " !") }
-        } else {
-            held = false
-            guard let active = mic else { return }
-            mic = nil
-            let id = turn
-            show("Transcribing…", icon: " …")
-            active.stop(cancel: false) { [weak self] result in
-                guard let self, id == self.turn else { return }
-                do { self.execute(try result.get()) }
-                catch { self.stopMonitoring(); self.show(error.localizedDescription, icon: " !") }
-            }
+            if !held { startListening(continuous: false) }
+            return
+        }
+        guard held, let active = mic else { return }
+        held = false
+        mic = nil
+        let id = listeningID
+        hud.update(.working, "Transcribing", "TinyASR · On this Mac")
+        active.stop(cancel: false) { [weak self] result in
+            guard let self, id == self.listeningID else { return }
+            do { self.execute(try result.get()) }
+            catch { self.stop(); self.failure(error.localizedDescription) }
         }
     }
 
-    private func execute(_ text: String) {
+    private func failure(_ text: String) {
+        lastOutput = text
+        show(text, icon: " !")
+        hud.update(.failure, text, "Click to see details", live: live)
+    }
+
+    private var currentWorkflow = false
+    private func execute(_ request: String, workflow: Bool = false) {
+        let spoken = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = spoken.trimmingCharacters(in: .punctuationCharacters).lowercased()
+        if ["stop", "cancel", "stop listening", "end live mode"].contains(normalized) {
+            stop()
+            return
+        }
+        interrupt()
+        var body = spoken
+        var multi = workflow
+        if !workflow && normalized.hasPrefix("run workflow ") {
+            let name = String(spoken.dropFirst("run workflow ".count)).trimmingCharacters(in: .punctuationCharacters)
+            guard let saved = library.workflow(named: name) else {
+                failure("No workflow named “\(name)”")
+                if !live { stopMonitoring() }
+                return
+            }
+            body = saved
+            multi = true
+        } else if !workflow && (try? Blood.plan(spoken)) == "@again" && !previous.isEmpty {
+            body = previous
+            multi = lastWorkflow
+        }
+        current = body
+        currentWorkflow = multi
+        let text = body, steps = multi
         let id = UUID()
-        monitor()
         turn = id
-        show(text, icon: " …")
-        let mode = mode, previous = previous
+        monitor()
+        show(text, icon: live ? " ●" : " …")
+        hud.update(.working, text, mode.rawValue, live: live)
+        let mode = mode, previous = previous, direct = library.directOnly, prior = context, handsFree = live
         worker = Task.detached { [weak self] in
             var journal = ""
             let agent = Agent(mode: mode, target: nil, previous: previous) { journal += $0 + "\n" }
+            agent.directOnly = direct
+            agent.conversation = prior
+            agent.listening = handsFree
+            agent.desk.onAction = { [weak self] action, point in
+                DispatchQueue.main.async {
+                    guard let self, self.turn == id, self.worker != nil else { return }
+                    self.hud.update(.working, action, text, live: handsFree)
+                    if let point { self.hud.point(point) }
+                }
+            }
             do {
                 try await Task.sleep(for: .milliseconds(120))
-                _ = try await agent.run(text)
+                let result = steps ? try await agent.workflow(text) : try await agent.run(text)
                 let output = journal
-                await self?.finish(id, text, output, false)
-            } catch { await self?.finish(id, text, journal + error.localizedDescription, true) }
+                await self?.finish(id, result, output, false)
+            } catch { await self?.finish(id, error.localizedDescription, journal + error.localizedDescription, true) }
         }
     }
-    private func finish(_ id: UUID, _ command: String, _ result: String, _ failed: Bool) {
+
+    private func finish(_ id: UUID, _ result: String, _ output: String, _ failed: Bool) {
         guard turn == id else { return }
         worker = nil
-        if !Ink.shared.active { stopMonitoring() }
-        if !failed, (try? Blood.plan(command)) != "@again" { previous = command }
-        show(result, icon: failed ? " !" : "")
+        if !live && !Ink.shared.active { stopMonitoring() }
+        let outcome = failed ? "Failed" : result == "Stopped" ? "Stopped" : mode == .dryRun ? "Previewed" : "Completed"
+        library.record(current, outcome: outcome, workflow: currentWorkflow)
+        if !failed && result != "Stopped" && (try? Blood.plan(current)) != "@again" {
+            previous = current
+            lastWorkflow = currentWorkflow
+        }
+        if live { context = "Previous request: \(current)\nPrevious result: \(result)\nUse only as context for the next request." }
+        if failed { failure(result) }
+        else {
+            show(live ? "Live mode" : outcome, icon: live ? " ●" : "")
+            hud.update(.result, result.isEmpty ? outcome : result, live ? "Live · Listening for your next request" : current, live: live)
+        }
+        lastOutput = output.isEmpty ? result : output
     }
+
     private func stopMonitoring() {
         if monitoring { tap.stop(); monitoring = false }
     }
 
+    private func interrupt() {
+        guard let task = worker else { return }
+        turn = UUID()
+        task.cancel()
+        worker = nil
+        library.record(current, outcome: "Stopped", workflow: currentWorkflow)
+        hud.clearCursor()
+    }
+
     @objc private func stop() {
         stopMonitoring()
-        turn = UUID()
+        interrupt()
+        listeningID = UUID()
         input.window?.orderOut(nil)
-        worker?.cancel()
-        worker = nil
         held = false
+        live = false
+        context = ""
+        updateLiveMenu()
         mic?.stop(cancel: true) { _ in }
         mic = nil
         Ink.shared.clear()
-        show("Stopped")
+        hud.clearCursor()
+        hud.update(.idle)
+        show("Hold \(library.modifiers)Space to talk")
     }
     @objc private func quit() { stop(); NSApp.terminate(nil) }
 }

@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import FreefallClient
 import SwiftUI
 
 /// History, saved workflows and settings. Nothing leaves this Mac, and history
@@ -9,6 +11,7 @@ import SwiftUI
         var date = Date()
         var text: String
         var outcome: String
+        var workflow: Bool?
     }
     fileprivate struct Workflow: Identifiable, Codable {
         var id = UUID()
@@ -16,9 +19,11 @@ import SwiftUI
         var steps: String
     }
 
-    var onRun: ((String) -> Void)?
+    var onRun: ((String, Bool) -> Void)?
     var onSettings: (() -> Void)?
     var onPermissions: (() -> Void)?
+    var onType: (() -> Void)?
+    @ObservationIgnored private let defaults: UserDefaults
 
     /// 0 Control Option, 1 Command Option, 2 Control Shift.
     var shortcutIndex: Int { didSet { setting(shortcutIndex, "shortcutIndex") } }
@@ -27,12 +32,12 @@ import SwiftUI
 
     fileprivate var keepHistory: Bool {
         didSet {
-            UserDefaults.standard.set(keepHistory, forKey: "keepHistory")
+            defaults.set(keepHistory, forKey: "keepHistory")
             saveHistory()
         }
     }
     fileprivate var history: [Entry] { didSet { saveHistory() } }
-    fileprivate var workflows: [Workflow] { didSet { Self.save(workflows, "workflows") } }
+    fileprivate var workflows: [Workflow] { didSet { save(workflows, "workflows") } }
     fileprivate var section = "History"
     // View state lives here because @State needs a macro plugin that only ships with Xcode.
     fileprivate var selectedWorkflow: Workflow.ID?
@@ -43,15 +48,15 @@ import SwiftUI
 
     @ObservationIgnored private var window: NSWindow?
 
-    init() {
-        let defaults = UserDefaults.standard
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         shortcutIndex = min(max(defaults.integer(forKey: "shortcutIndex"), 0), 2)
-        accurate = defaults.bool(forKey: "accurate")
+        accurate = defaults.object(forKey: "accurate") as? Bool ?? true
         directOnly = defaults.bool(forKey: "directOnly")
         let keep = defaults.bool(forKey: "keepHistory")
         keepHistory = keep
-        history = keep ? Self.load("history") : []
-        workflows = Self.load("workflows")
+        history = keep ? Self.load("history", defaults) : []
+        workflows = Self.load("workflows", defaults)
     }
 
     func show(_ section: String) {
@@ -62,8 +67,8 @@ import SwiftUI
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func record(_ text: String, outcome: String) {
-        history.insert(Entry(text: text, outcome: outcome), at: 0)
+    func record(_ text: String, outcome: String, workflow: Bool) {
+        history.insert(Entry(text: text, outcome: outcome, workflow: workflow), at: 0)
     }
 
     func workflow(named name: String) -> String? {
@@ -73,14 +78,21 @@ import SwiftUI
         }?.steps
     }
 
-    fileprivate var modifiers: String { ["⌃⌥", "⌘⌥", "⌃⇧"][min(max(shortcutIndex, 0), 2)] }
+    var modifiers: String { ["⌃⌥", "⌘⌥", "⌃⇧"][min(max(shortcutIndex, 0), 2)] }
 
-    fileprivate func run(_ text: String) {
+    var visible: Bool { window?.isVisible == true }
+
+    func dismiss() {
         // Hand focus back to the app the command is meant for, keeping overlays visible.
         window?.orderOut(nil)
-        NSApp.hide(nil)
-        NSApp.unhideWithoutActivation()
-        onRun?(text)
+        if NSApp.isActive {
+            NSApp.hide(nil)
+            NSApp.unhideWithoutActivation()
+        }
+    }
+
+    fileprivate func run(_ text: String, workflow: Bool) {
+        onRun?(text, workflow)
     }
 
     fileprivate func addWorkflow(steps: String = "") {
@@ -94,26 +106,26 @@ import SwiftUI
     }
 
     private func setting(_ value: Any, _ key: String) {
-        UserDefaults.standard.set(value, forKey: key)
+        defaults.set(value, forKey: key)
         onSettings?()
     }
 
     private func saveHistory() {
-        if keepHistory { Self.save(history, "history") }
-        else { UserDefaults.standard.removeObject(forKey: "history") }
+        if keepHistory { save(history, "history") }
+        else if defaults.object(forKey: "history") != nil { defaults.removeObject(forKey: "history") }
     }
 
-    private static func save<T: Encodable>(_ value: T, _ key: String) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: key)
+    private func save<T: Encodable>(_ value: T, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
     }
 
-    private static func load<T: Decodable>(_ key: String) -> [T] {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
+    private static func load<T: Decodable>(_ key: String, _ defaults: UserDefaults) -> [T] {
+        guard let data = defaults.data(forKey: key) else { return [] }
         return (try? JSONDecoder().decode([T].self, from: data)) ?? []
     }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 500),
+        let window = LibraryWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 500),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.title = "Slipstream"
@@ -149,6 +161,20 @@ import SwiftUI
     }
 }
 
+private final class LibraryWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if !InjectedInput.dropsAtOwnWindow(event.type, event.cgEvent) { super.sendEvent(event) }
+    }
+}
+
+private extension Color {
+    static let accentInk = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.43, green: 0.93, blue: 0.81, alpha: 1)
+            : NSColor(red: 0.0, green: 0.39, blue: 0.36, alpha: 1)
+    })
+}
+
 private struct LibraryView: View {
     let library: CommandLibrary
 
@@ -157,7 +183,7 @@ private struct LibraryView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Label("Slipstream", systemImage: "waveform.circle.fill")
                     .font(.headline)
-                    .foregroundStyle(.teal)
+                    .foregroundStyle(Color.accentInk)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 12)
                 tab("History", "clock")
@@ -185,7 +211,7 @@ private struct LibraryView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea()
-        .tint(.teal)
+        .tint(Color.accentInk)
     }
 
     private func tab(_ title: String, _ symbol: String) -> some View {
@@ -195,8 +221,8 @@ private struct LibraryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                .foregroundStyle(selected ? Color.teal : Color.primary)
-                .background(selected ? Color.teal.opacity(0.14) : .clear, in: .rect(cornerRadius: 7))
+                .foregroundStyle(selected ? Color.accentInk : Color.primary)
+                .background(selected ? Color.accentInk.opacity(0.14) : .clear, in: .rect(cornerRadius: 7))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -237,11 +263,19 @@ private struct HistoryView: View {
                 }
             }
             if library.history.isEmpty {
+                Spacer(minLength: 0)
                 ContentUnavailableView {
-                    Label("No requests yet", systemImage: "waveform")
+                    Label("What would you like to do?", systemImage: "waveform")
+                        .foregroundStyle(Color.accentInk)
                 } description: {
-                    Text("Hold \(library.modifiers)Space to talk, press \(library.modifiers)Return to type, or \(library.modifiers)L for live mode.")
+                    Text("Hold \(library.modifiers)Space to talk or press \(library.modifiers)L for live mode.\nTry “Open Calculator, then press Command N.”")
+                        .lineSpacing(3)
+                } actions: {
+                    Button("Type a command   \(library.modifiers)↩", systemImage: "keyboard") { library.onType?() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                 }
+                Spacer(minLength: 0)
             } else if entries.isEmpty {
                 ContentUnavailableView.search(text: library.search)
             } else {
@@ -263,7 +297,7 @@ private struct HistoryView: View {
     private func row(_ entry: CommandLibrary.Entry) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol(entry.outcome))
-                .foregroundStyle(entry.outcome == "Failed" ? Color.red : entry.outcome == "Completed" ? Color.teal : Color.secondary)
+                .foregroundStyle(entry.outcome == "Failed" ? Color.red : entry.outcome == "Completed" ? Color.accentInk : Color.secondary)
                 .frame(width: 18)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
@@ -274,7 +308,7 @@ private struct HistoryView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Button("Run again", systemImage: "play.fill") { library.run(entry.text) }
+            Button("Run again", systemImage: "play.fill") { library.run(entry.text, workflow: entry.workflow == true) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .help("Run again")
@@ -293,7 +327,7 @@ private struct HistoryView: View {
     }
 
     @ViewBuilder private func actions(_ entry: CommandLibrary.Entry) -> some View {
-        Button("Run Again") { library.run(entry.text) }
+        Button("Run Again") { library.run(entry.text, workflow: entry.workflow == true) }
         Button("Copy") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(entry.text, forType: .string)
@@ -322,6 +356,7 @@ private struct WorkflowsView: View {
                 Button("New Workflow", systemImage: "plus") { library.addWorkflow() }
             }
             if library.workflows.isEmpty {
+                Spacer(minLength: 0)
                 ContentUnavailableView {
                     Label("No workflows", systemImage: "list.bullet.rectangle")
                 } description: {
@@ -330,6 +365,7 @@ private struct WorkflowsView: View {
                     Button("Create Workflow") { library.addWorkflow() }
                         .buttonStyle(.borderedProminent)
                 }
+                Spacer(minLength: 0)
             } else {
                 Divider()
                 HStack(spacing: 0) {
@@ -369,7 +405,7 @@ private struct WorkflowsView: View {
             TextField("Name", text: field(\.name))
                 .textFieldStyle(.roundedBorder)
                 .font(.title3)
-            Text("One command per line, in order")
+            Text("One command per line. Say “Run workflow” followed by its name.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextEditor(text: field(\.steps))
@@ -394,7 +430,7 @@ private struct WorkflowsView: View {
                 Text("Saved automatically")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Button("Run", systemImage: "play.fill") { library.run(workflow.steps) }
+                Button("Run", systemImage: "play.fill") { library.run(workflow.steps, workflow: true) }
                     .buttonStyle(.borderedProminent)
                     .disabled(workflow.steps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -435,7 +471,7 @@ private struct SettingsView: View {
                         Text("Automatic").tag(false)
                         Text("Direct commands only").tag(true)
                     }
-                    Text("Automatic uses the on-device model for requests that need several steps.")
+                    Text("Automatic uses the on-device model when direct commands don’t match.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -446,9 +482,11 @@ private struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("Permissions") {
-                    LabeledContent("Accessibility, Microphone, Input Monitoring, Screen Recording") {
-                        Button("Set Up…") { library.onPermissions?() }
-                    }
+                    LabeledContent("Accessibility", value: AXPermission.trusted ? "Allowed" : "Needed for control")
+                    LabeledContent("Microphone", value: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? "Allowed" : "Needed for voice")
+                    LabeledContent("Input Monitoring", value: CGPreflightListenEventAccess() ? "Allowed" : "Needed for takeover")
+                    LabeledContent("Screen Recording", value: CGPreflightScreenCaptureAccess() ? "Allowed" : "Needed for vision")
+                    Button("Set Up Permissions…") { library.onPermissions?() }
                 }
             }
             .formStyle(.grouped)

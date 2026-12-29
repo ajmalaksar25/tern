@@ -1,0 +1,58 @@
+
+@main struct InterfaceTest {
+    @MainActor static func render<V: View>(_ content: V, _ name: String, _ width: Int, _ height: Int, dark: Bool = false) throws {
+        let view = NSHostingView(rootView: content)
+        view.sizingOptions = []
+        view.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+        window.appearance = appearance
+        view.appearance = appearance
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        appearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: image) }
+        try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "build/\(name).png"))
+    }
+
+    @MainActor static func main() throws {
+        _ = NSApplication.shared
+        let suite = "local.slipstream.test.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = CommandLibrary(defaults: defaults)
+        let view = LibraryView(library: library)
+        try render(view, "Empty", 760, 500)
+        let task = "Open Calculator\nPress Command N"
+        library.record(task, outcome: "Completed", workflow: true)
+        precondition(CommandLibrary(defaults: defaults).history.isEmpty)
+        library.keepHistory = true
+        precondition(CommandLibrary(defaults: defaults).history.first?.text == task)
+        library.keepHistory = false
+        precondition(defaults.data(forKey: "history") == nil)
+        library.record("Scroll down", outcome: "Previewed", workflow: false)
+        try render(view, "History", 660, 400)
+        library.addWorkflow(steps: task)
+        library.workflows[0].name = "Calculate"
+        precondition(CommandLibrary(defaults: defaults).workflow(named: "calculate") == task)
+        var ran = false
+        library.onRun = { ran = $1 && $0 == task }
+        library.run(task, workflow: true)
+        precondition(ran)
+        try render(view, "Workflows", 660, 400, dark: true)
+        library.section = "Settings"
+        library.shortcutIndex = 1
+        precondition(CommandLibrary(defaults: defaults).modifiers == "⌘⌥")
+        try render(view, "Settings", 760, 500)
+        let hud = VoiceHUD()
+        try render(VoiceStrip(hud: hud), "Idle", 128, 38)
+        hud.phase = .listening
+        hud.live = true
+        hud.title = "Open Calculator, then press Command N"
+        hud.levels = [0.1, 0.5, 0.4, 0.9, 0.5, 0.7, 0.4, 0.3, 0.4, 0.8, 0.4, 0.2, 0.1]
+        try render(VoiceStrip(hud: hud), "Listening", 408, 62)
+        print("History, workflow, shortcut and rendering checks passed")
+    }
+}

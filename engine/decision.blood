@@ -96,3 +96,28 @@ test "observed success, not just a requested click" {
     assert completion(g, "#5 Link item 3") == ""
     assert completion(g, "#13 StaticText Opened item 3") == "#13 StaticText Opened item 3"
 }
+
+// Remove only an explicitly ordered, completed click from the next prompt.
+// An unrelated click (for instance, opening a menu) keeps the goal intact.
+priv fn remaining(goal: str, label: str) -> str {
+    let g = lower(goal)
+    if label.is_empty() || !g.starts_with("click ") { return goal.clone() }
+    let i = boundary(g, " then ")
+    if i == g.len() { return goal.clone() }
+    let first = g[0..i].clone().replace(",", " ")
+    let name = lower(label)
+    if !" $first ".contains(" $name ") { return goal.clone() }
+    goal[i+6..goal.len()].trim().clone()
+}
+
+@export("slip_remaining")
+pub fn advance(goal: [u8], label: [u8], mut dest: [u8]) -> u64 {
+    send(remaining(std.text.from_utf8_slice(goal) ?? "", std.text.from_utf8_slice(label) ?? ""), mut dest)
+}
+
+test "advance ordered click only after its target was pressed" {
+    let goal = "Click the Search button to refresh results, then select the first one."
+    assert remaining(goal, "Search") == "select the first one."
+    assert remaining(goal, "More") == goal
+    assert remaining("Type hello then press Return", "hello") == "Type hello then press Return"
+}

@@ -1,0 +1,441 @@
+voice,mode,kind,phrase,expected,heard,routed,plans,outcome,words,edits
+text,text,shortcut,Copy,press cmd+c,Copy,press cmd+c,1,correct,1,0
+text,text,shortcut,Paste,press cmd+v,Paste,press cmd+v,1,correct,1,0
+text,text,shortcut,Undo,press cmd+z,Undo,press cmd+z,1,correct,1,0
+text,text,shortcut,Select all,press cmd+a,Select all,press cmd+a,1,correct,2,0
+text,text,shortcut,Close tab,press cmd+w,Close tab,press cmd+w,1,correct,2,0
+text,text,shortcut,New tab,press cmd+t,New tab,press cmd+t,1,correct,2,0
+text,text,shortcut,Press Command L,press cmd+l,Press Command L,press cmd+l,1,correct,3,0
+text,text,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T,press cmd+shift+t,1,correct,4,0
+text,text,target,Open Calculator,"open ""Calculator""",Open Calculator,"open ""Calculator""",1,correct,2,0
+text,text,target,Open TextEdit,"open ""TextEdit""",Open TextEdit,"open ""TextEdit""",1,correct,2,0
+text,text,target,Scroll down,scroll 0 0 0 360,Scroll down,scroll 0 0 0 360,1,correct,2,0
+text,text,target,Scroll up,scroll 0 0 0 -360,Scroll up,scroll 0 0 0 -360,1,correct,2,0
+text,text,target,Click the Search button,"@name click ""Search""",Click the Search button,"@name click ""Search""",1,correct,4,0
+text,text,target,Double click Report,"@name double ""Report""",Double click Report,"@name double ""Report""",1,correct,3,0
+text,text,target,Right click Archive,"@name right ""Archive""",Right click Archive,"@name right ""Archive""",1,correct,3,0
+text,text,target,Circle Archive,"@name circle ""Archive""",Circle Archive,"@name circle ""Archive""",1,correct,2,0
+text,text,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open Calculator, then press Command N","open ""Calculator""
+press cmd+n",1,correct,6,0
+text,text,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy","press cmd+a
+press cmd+c",1,correct,4,0
+text,text,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open Safari, then press Command L","open ""Safari""
+press cmd+l",1,correct,6,0
+text,text,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+text,text,payload,Type Hello world,"type ""Hello world""",Type Hello world,"type ""Hello world""",1,correct,3,0
+text,text,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog,"type ""a cat and a dog""",1,correct,6,0
+text,text,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click Delete,"type ""hello and then click Delete""",1,correct,6,0
+text,text,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice,"press cmd+f
+type ""invoice""",1,correct,2,0
+text,text,negative,Do not open Calculator,,Do not open Calculator,,0,rejected,4,0
+text,text,negative,I said copy yesterday,,I said copy yesterday,,0,rejected,4,0
+text,text,negative,Is the search button visible,,Is the search button visible,,0,rejected,5,0
+text,text,negative,We can scroll down later,,We can scroll down later,,0,rejected,5,0
+text,text,negative,Open source software is useful,,Open source software is useful,"open ""source software is useful""",1,false_activation,5,0
+text,text,negative,It was a lovely day,,It was a lovely day,,0,rejected,5,0
+Samantha,hold,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Samantha,live,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Samantha,hold,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Samantha,live,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Samantha,hold,shortcut,Undo,press cmd+z,Undo...,press cmd+z,1,correct,1,0
+Samantha,live,shortcut,Undo,press cmd+z,Undo.,press cmd+z,1,correct,1,0
+Samantha,hold,shortcut,Select all,press cmd+a,Select all...,press cmd+a,1,correct,2,0
+Samantha,live,shortcut,Select all,press cmd+a,Select all.,press cmd+a,1,correct,2,0
+Samantha,hold,shortcut,Close tab,press cmd+w,Close tab...,press cmd+w,1,correct,2,0
+Samantha,live,shortcut,Close tab,press cmd+w,Close tab.,press cmd+w,1,correct,2,0
+Samantha,hold,shortcut,New tab,press cmd+t,New tab...,press cmd+t,1,correct,2,0
+Samantha,live,shortcut,New tab,press cmd+t,New tab.,press cmd+t,1,correct,2,0
+Samantha,hold,shortcut,Press Command L,press cmd+l,Press Command L...,press cmd+l,1,correct,3,0
+Samantha,live,shortcut,Press Command L,press cmd+l,Press Command L.,press cmd+l,1,correct,3,0
+Samantha,hold,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T...,press cmd+shift+t,1,correct,4,0
+Samantha,live,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T.,press cmd+shift+t,1,correct,4,0
+Samantha,hold,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Samantha,live,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Samantha,hold,target,Open TextEdit,"open ""TextEdit""",Open text edit...,"open ""TextEdit""",1,correct,2,2
+Samantha,live,target,Open TextEdit,"open ""TextEdit""",Open text edit.,"open ""TextEdit""",1,correct,2,2
+Samantha,hold,target,Scroll down,scroll 0 0 0 360,Scroll down...,scroll 0 0 0 360,1,correct,2,0
+Samantha,live,target,Scroll down,scroll 0 0 0 360,Scroll down.,scroll 0 0 0 360,1,correct,2,0
+Samantha,hold,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Samantha,live,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Samantha,hold,target,Click the Search button,"@name click ""Search""",Click the search button...,"@name click ""search""",1,correct,4,0
+Samantha,live,target,Click the Search button,"@name click ""Search""",Click the search button.,"@name click ""search""",1,correct,4,0
+Samantha,hold,target,Double click Report,"@name double ""Report""",Double click read.,"@name double ""read""",1,wrong,3,1
+Samantha,live,target,Double click Report,"@name double ""Report""",Double click report.,"@name double ""report""",1,correct,3,0
+Samantha,hold,target,Right click Archive,"@name right ""Archive""",Right-click archive.,"@name right ""archive""",1,correct,3,0
+Samantha,live,target,Right click Archive,"@name right ""Archive""",Right-click archive.,"@name right ""archive""",1,correct,3,0
+Samantha,hold,target,Circle Archive,"@name circle ""Archive""",Circle Archive.,"@name circle ""Archive""",1,correct,2,0
+Samantha,live,target,Circle Archive,"@name circle ""Archive""",Circle Archive.,"@name circle ""Archive""",1,correct,2,0
+Samantha,hold,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N...","open ""calculator""
+press cmd+n",1,correct,6,0
+Samantha,live,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N.","open ""calculator""
+press cmd+n",1,correct,6,0
+Samantha,hold,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy...","press cmd+a
+press cmd+c",1,correct,4,0
+Samantha,live,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy.","press cmd+a
+press cmd+c",1,correct,4,0
+Samantha,hold,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open Safari, then press Command L...","open ""Safari""
+press cmd+l",1,correct,6,0
+Samantha,live,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open Safari, then press Command L.","open ""Safari""
+press cmd+l",1,correct,6,0
+Samantha,hold,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Samantha,live,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Samantha,hold,payload,Type Hello world,"type ""Hello world""",Type «Hello World».,"type ""«Hello World».""",1,wrong,3,0
+Samantha,live,payload,Type Hello world,"type ""Hello world""",Type «Hello World».,"type ""«Hello World».""",1,wrong,3,0
+Samantha,hold,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog...,"type ""a cat and a dog...""",1,wrong,6,0
+Samantha,live,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog.,"type ""a cat and a dog.""",1,wrong,6,0
+Samantha,hold,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click delete.,"type ""hello and then click delete.""",1,wrong,6,0
+Samantha,live,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type Hello and then click Delete.,"type ""Hello and then click Delete.""",1,wrong,6,0
+Samantha,hold,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice.,"press cmd+f
+type ""invoice""",1,correct,2,0
+Samantha,live,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice.,"press cmd+f
+type ""invoice""",1,correct,2,0
+Samantha,hold,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Samantha,live,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Samantha,hold,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Samantha,live,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Samantha,hold,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Samantha,live,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Samantha,hold,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Samantha,live,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Samantha,hold,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Samantha,live,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Samantha,hold,negative,It was a lovely day,,It was a lovely day...,,0,rejected,5,0
+Samantha,live,negative,It was a lovely day,,It was a lovely day.,,0,rejected,5,0
+Daniel,hold,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Daniel,live,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Daniel,hold,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Daniel,live,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Daniel,hold,shortcut,Undo,press cmd+z,,,0,miss,1,1
+Daniel,live,shortcut,Undo,press cmd+z,And do.,,0,miss,1,2
+Daniel,hold,shortcut,Select all,press cmd+a,Select all...,press cmd+a,1,correct,2,0
+Daniel,live,shortcut,Select all,press cmd+a,Select all.,press cmd+a,1,correct,2,0
+Daniel,hold,shortcut,Close tab,press cmd+w,Close tag...,,0,miss,2,1
+Daniel,live,shortcut,Close tab,press cmd+w,Close tag.,,0,miss,2,1
+Daniel,hold,shortcut,New tab,press cmd+t,New tag...,,0,miss,2,1
+Daniel,live,shortcut,New tab,press cmd+t,New t.,,0,miss,2,1
+Daniel,hold,shortcut,Press Command L,press cmd+l,Press Command L...,press cmd+l,1,correct,3,0
+Daniel,live,shortcut,Press Command L,press cmd+l,Press command owl.,press cmd+owl,1,wrong,3,1
+Daniel,hold,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T...,press cmd+shift+t,1,correct,4,0
+Daniel,live,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T.,press cmd+shift+t,1,correct,4,0
+Daniel,hold,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Daniel,live,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Daniel,hold,target,Open TextEdit,"open ""TextEdit""",Open text edit.,"open ""TextEdit""",1,correct,2,2
+Daniel,live,target,Open TextEdit,"open ""TextEdit""",Open text edit.,"open ""TextEdit""",1,correct,2,2
+Daniel,hold,target,Scroll down,scroll 0 0 0 360,Scroll down...,scroll 0 0 0 360,1,correct,2,0
+Daniel,live,target,Scroll down,scroll 0 0 0 360,Scroll down.,scroll 0 0 0 360,1,correct,2,0
+Daniel,hold,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Daniel,live,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Daniel,hold,target,Click the Search button,"@name click ""Search""",Click the search button...,"@name click ""search""",1,correct,4,0
+Daniel,live,target,Click the Search button,"@name click ""Search""",Click the search button.,"@name click ""search""",1,correct,4,0
+Daniel,hold,target,Double click Report,"@name double ""Report""",,,0,miss,3,3
+Daniel,live,target,Double click Report,"@name double ""Report""",Double-click report.,"@name double ""report""",1,correct,3,0
+Daniel,hold,target,Right click Archive,"@name right ""Archive""",Ride click Archive.,,0,miss,3,1
+Daniel,live,target,Right click Archive,"@name right ""Archive""",Ride Cligarchive.,,0,miss,3,3
+Daniel,hold,target,Circle Archive,"@name circle ""Archive""",Circle Archive...,"@name circle ""Archive""",1,correct,2,0
+Daniel,live,target,Circle Archive,"@name circle ""Archive""",Circle archive.,"@name circle ""archive""",1,correct,2,0
+Daniel,hold,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N...","open ""calculator""
+press cmd+n",1,correct,6,0
+Daniel,live,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N.","open ""calculator""
+press cmd+n",1,correct,6,0
+Daniel,hold,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy...","press cmd+a
+press cmd+c",1,correct,4,0
+Daniel,live,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy.","press cmd+a
+press cmd+c",1,correct,4,0
+Daniel,hold,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open Safari, then press Command L.","open ""Safari""
+press cmd+l",1,correct,6,0
+Daniel,live,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open safari, then press Command L.","open ""safari""
+press cmd+l",1,correct,6,0
+Daniel,hold,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Daniel,live,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Daniel,hold,payload,Type Hello world,"type ""Hello world""",Type «Hello World»...,"type ""«Hello World»...""",1,wrong,3,0
+Daniel,live,payload,Type Hello world,"type ""Hello world""",Type «hello world».,"type ""«hello world».""",1,wrong,3,0
+Daniel,hold,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog...,"type ""a cat and a dog...""",1,wrong,6,0
+Daniel,live,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog.,"type ""a cat and a dog.""",1,wrong,6,0
+Daniel,hold,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click delete.,"type ""hello and then click delete.""",1,wrong,6,0
+Daniel,live,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click delete.,"type ""hello and then click delete.""",1,wrong,6,0
+Daniel,hold,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice.,"press cmd+f
+type ""invoice""",1,correct,2,0
+Daniel,live,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice.,"press cmd+f
+type ""invoice""",1,correct,2,0
+Daniel,hold,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Daniel,live,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Daniel,hold,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Daniel,live,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Daniel,hold,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Daniel,live,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Daniel,hold,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Daniel,live,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Daniel,hold,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Daniel,live,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Daniel,hold,negative,It was a lovely day,,It was a lovely day...,,0,rejected,5,0
+Daniel,live,negative,It was a lovely day,,It was a lovely day.,,0,rejected,5,0
+Karen,hold,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Karen,live,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Karen,hold,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Karen,live,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Karen,hold,shortcut,Undo,press cmd+z,Can do...,,0,miss,1,2
+Karen,live,shortcut,Undo,press cmd+z,Dundu.,,0,miss,1,1
+Karen,hold,shortcut,Select all,press cmd+a,Select all...,press cmd+a,1,correct,2,0
+Karen,live,shortcut,Select all,press cmd+a,Select all.,press cmd+a,1,correct,2,0
+Karen,hold,shortcut,Close tab,press cmd+w,Close tab...,press cmd+w,1,correct,2,0
+Karen,live,shortcut,Close tab,press cmd+w,Close tab.,press cmd+w,1,correct,2,0
+Karen,hold,shortcut,New tab,press cmd+t,New tab...,press cmd+t,1,correct,2,0
+Karen,live,shortcut,New tab,press cmd+t,New tab.,press cmd+t,1,correct,2,0
+Karen,hold,shortcut,Press Command L,press cmd+l,Chris Commander...,,0,miss,3,3
+Karen,live,shortcut,Press Command L,press cmd+l,Press Command L.,press cmd+l,1,correct,3,0
+Karen,hold,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T...,press cmd+shift+t,1,correct,4,0
+Karen,live,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T.,press cmd+shift+t,1,correct,4,0
+Karen,hold,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Karen,live,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Karen,hold,target,Open TextEdit,"open ""TextEdit""",Open text edit...,"open ""TextEdit""",1,correct,2,2
+Karen,live,target,Open TextEdit,"open ""TextEdit""",Open text added.,"open ""text added""",1,wrong,2,2
+Karen,hold,target,Scroll down,scroll 0 0 0 360,Scroll down...,scroll 0 0 0 360,1,correct,2,0
+Karen,live,target,Scroll down,scroll 0 0 0 360,Scroll down.,scroll 0 0 0 360,1,correct,2,0
+Karen,hold,target,Scroll up,scroll 0 0 0 -360,Scroll up...,scroll 0 0 0 -360,1,correct,2,0
+Karen,live,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Karen,hold,target,Click the Search button,"@name click ""Search""",Click the search button...,"@name click ""search""",1,correct,4,0
+Karen,live,target,Click the Search button,"@name click ""Search""",Click the search button.,"@name click ""search""",1,correct,4,0
+Karen,hold,target,Double click Report,"@name double ""Report""",Double-click Report.,"@name double ""Report""",1,correct,3,0
+Karen,live,target,Double click Report,"@name double ""Report""",Double-click report.,"@name double ""report""",1,correct,3,0
+Karen,hold,target,Right click Archive,"@name right ""Archive""",Right-click archive.,"@name right ""archive""",1,correct,3,0
+Karen,live,target,Right click Archive,"@name right ""Archive""",Right click archive.,"@name right ""archive""",1,correct,3,0
+Karen,hold,target,Circle Archive,"@name circle ""Archive""",Circle Archive...,"@name circle ""Archive""",1,correct,2,0
+Karen,live,target,Circle Archive,"@name circle ""Archive""",Circle Archive.,"@name circle ""Archive""",1,correct,2,0
+Karen,hold,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N...","open ""calculator""
+press cmd+n",1,correct,6,0
+Karen,live,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N.","open ""calculator""
+press cmd+n",1,correct,6,0
+Karen,hold,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy.","press cmd+a
+press cmd+c",1,correct,4,0
+Karen,live,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy.","press cmd+a
+press cmd+c",1,correct,4,0
+Karen,hold,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open safari, then press Command L.","open ""safari""
+press cmd+l",1,correct,6,0
+Karen,live,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open safari, then press Command L.","open ""safari""
+press cmd+l",1,correct,6,0
+Karen,hold,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search...","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Karen,live,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Karen,hold,payload,Type Hello world,"type ""Hello world""",Type «Hello World»...,"type ""«Hello World»...""",1,wrong,3,0
+Karen,live,payload,Type Hello world,"type ""Hello world""",Type «hello world».,"type ""«hello world».""",1,wrong,3,0
+Karen,hold,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog...,"type ""a cat and a dog...""",1,wrong,6,0
+Karen,live,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog.,"type ""a cat and a dog.""",1,wrong,6,0
+Karen,hold,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click delete...,"type ""hello and then click delete...""",1,wrong,6,0
+Karen,live,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click delete.,"type ""hello and then click delete.""",1,wrong,6,0
+Karen,hold,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice...,"press cmd+f
+type ""invoice""",1,correct,2,0
+Karen,live,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice.,"press cmd+f
+type ""invoice""",1,correct,2,0
+Karen,hold,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Karen,live,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Karen,hold,negative,I said copy yesterday,,I said copy yesterday...,,0,rejected,4,0
+Karen,live,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Karen,hold,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Karen,live,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Karen,hold,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Karen,live,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Karen,hold,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Karen,live,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Karen,hold,negative,It was a lovely day,,It was a lovely day...,,0,rejected,5,0
+Karen,live,negative,It was a lovely day,,It was a lovely day.,,0,rejected,5,0
+Moira,hold,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Moira,live,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Moira,hold,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Moira,live,shortcut,Paste,press cmd+v,Paste.,press cmd+v,1,correct,1,0
+Moira,hold,shortcut,Undo,press cmd+z,Undo...,press cmd+z,1,correct,1,0
+Moira,live,shortcut,Undo,press cmd+z,Undo.,press cmd+z,1,correct,1,0
+Moira,hold,shortcut,Select all,press cmd+a,Select all...,press cmd+a,1,correct,2,0
+Moira,live,shortcut,Select all,press cmd+a,Select all.,press cmd+a,1,correct,2,0
+Moira,hold,shortcut,Close tab,press cmd+w,Close tab...,press cmd+w,1,correct,2,0
+Moira,live,shortcut,Close tab,press cmd+w,Close tab.,press cmd+w,1,correct,2,0
+Moira,hold,shortcut,New tab,press cmd+t,New tab...,press cmd+t,1,correct,2,0
+Moira,live,shortcut,New tab,press cmd+t,New tab.,press cmd+t,1,correct,2,0
+Moira,hold,shortcut,Press Command L,press cmd+l,Press Command L...,press cmd+l,1,correct,3,0
+Moira,live,shortcut,Press Command L,press cmd+l,Press Command L.,press cmd+l,1,correct,3,0
+Moira,hold,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T...,press cmd+shift+t,1,correct,4,0
+Moira,live,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T.,press cmd+shift+t,1,correct,4,0
+Moira,hold,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Moira,live,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Moira,hold,target,Open TextEdit,"open ""TextEdit""",Open text edit...,"open ""TextEdit""",1,correct,2,2
+Moira,live,target,Open TextEdit,"open ""TextEdit""",Open text edit.,"open ""TextEdit""",1,correct,2,2
+Moira,hold,target,Scroll down,scroll 0 0 0 360,Scroll down...,scroll 0 0 0 360,1,correct,2,0
+Moira,live,target,Scroll down,scroll 0 0 0 360,Scroll down.,scroll 0 0 0 360,1,correct,2,0
+Moira,hold,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Moira,live,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Moira,hold,target,Click the Search button,"@name click ""Search""",Click the search button...,"@name click ""search""",1,correct,4,0
+Moira,live,target,Click the Search button,"@name click ""Search""",Click the search button.,"@name click ""search""",1,correct,4,0
+Moira,hold,target,Double click Report,"@name double ""Report""",,,0,miss,3,3
+Moira,live,target,Double click Report,"@name double ""Report""",Double click report.,"@name double ""report""",1,correct,3,0
+Moira,hold,target,Right click Archive,"@name right ""Archive""",Right-click archive...,"@name right ""archive""",1,correct,3,0
+Moira,live,target,Right click Archive,"@name right ""Archive""",Right click Archive.,"@name right ""Archive""",1,correct,3,0
+Moira,hold,target,Circle Archive,"@name circle ""Archive""",Circle Archive...,"@name circle ""Archive""",1,correct,2,0
+Moira,live,target,Circle Archive,"@name circle ""Archive""",Circle archive.,"@name circle ""archive""",1,correct,2,0
+Moira,hold,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press command in...","open ""calculator""
+press cmd+in",1,wrong,6,1
+Moira,live,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press command in.","open ""calculator""
+press cmd+in",1,wrong,6,1
+Moira,hold,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy...","press cmd+a
+press cmd+c",1,correct,4,0
+Moira,live,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy.","press cmd+a
+press cmd+c",1,correct,4,0
+Moira,hold,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open safari, then press Command L...","open ""safari""
+press cmd+l",1,correct,6,0
+Moira,live,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open safari, then press Command L.","open ""safari""
+press cmd+l",1,correct,6,0
+Moira,hold,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Moira,live,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Moira,hold,payload,Type Hello world,"type ""Hello world""",Tit Hello World...,,0,miss,3,1
+Moira,live,payload,Type Hello world,"type ""Hello world""",Tit Hello World!,,0,miss,3,1
+Moira,hold,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog...,"type ""a cat and a dog...""",1,wrong,6,0
+Moira,live,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog.,"type ""a cat and a dog.""",1,wrong,6,0
+Moira,hold,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Tight hello and then click delete...,,0,miss,6,1
+Moira,live,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Tight hello and then click Delete.,,0,miss,6,1
+Moira,hold,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice...,"press cmd+f
+type ""invoice""",1,correct,2,0
+Moira,live,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice.,"press cmd+f
+type ""invoice""",1,correct,2,0
+Moira,hold,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Moira,live,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Moira,hold,negative,I said copy yesterday,,I said copy yesterday...,,0,rejected,4,0
+Moira,live,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Moira,hold,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Moira,live,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Moira,hold,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Moira,live,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Moira,hold,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Moira,live,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Moira,hold,negative,It was a lovely day,,It was a lovely day...,,0,rejected,5,0
+Moira,live,negative,It was a lovely day,,It was a lovely day.,,0,rejected,5,0
+Rishi,hold,shortcut,Copy,press cmd+c,Copy...,press cmd+c,1,correct,1,0
+Rishi,live,shortcut,Copy,press cmd+c,Copy.,press cmd+c,1,correct,1,0
+Rishi,hold,shortcut,Paste,press cmd+v,,,0,miss,1,1
+Rishi,live,shortcut,Paste,press cmd+v,Peace.,,0,miss,1,1
+Rishi,hold,shortcut,Undo,press cmd+z,Unducle...,,0,miss,1,1
+Rishi,live,shortcut,Undo,press cmd+z,,,0,miss,1,1
+Rishi,hold,shortcut,Select all,press cmd+a,Select all...,press cmd+a,1,correct,2,0
+Rishi,live,shortcut,Select all,press cmd+a,Select all.,press cmd+a,1,correct,2,0
+Rishi,hold,shortcut,Close tab,press cmd+w,Close time...,,0,miss,2,1
+Rishi,live,shortcut,Close tab,press cmd+w,Close time.,,0,miss,2,1
+Rishi,hold,shortcut,New tab,press cmd+t,New time.,,0,miss,2,1
+Rishi,live,shortcut,New tab,press cmd+t,New time.,,0,miss,2,1
+Rishi,hold,shortcut,Press Command L,press cmd+l,Press Command L...,press cmd+l,1,correct,3,0
+Rishi,live,shortcut,Press Command L,press cmd+l,Press Command L.,press cmd+l,1,correct,3,0
+Rishi,hold,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T...,press cmd+shift+t,1,correct,4,0
+Rishi,live,shortcut,Press Command Shift T,press cmd+shift+t,Press Command Shift T.,press cmd+shift+t,1,correct,4,0
+Rishi,hold,target,Open Calculator,"open ""Calculator""",Open calculator...,"open ""calculator""",1,correct,2,0
+Rishi,live,target,Open Calculator,"open ""Calculator""",Open calculator.,"open ""calculator""",1,correct,2,0
+Rishi,hold,target,Open TextEdit,"open ""TextEdit""",Open Text Edit...,"open ""TextEdit""",1,correct,2,2
+Rishi,live,target,Open TextEdit,"open ""TextEdit""",Open text edit.,"open ""TextEdit""",1,correct,2,2
+Rishi,hold,target,Scroll down,scroll 0 0 0 360,Scroll down...,scroll 0 0 0 360,1,correct,2,0
+Rishi,live,target,Scroll down,scroll 0 0 0 360,Scroll down.,scroll 0 0 0 360,1,correct,2,0
+Rishi,hold,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Rishi,live,target,Scroll up,scroll 0 0 0 -360,Scroll up!,scroll 0 0 0 -360,1,correct,2,0
+Rishi,hold,target,Click the Search button,"@name click ""Search""",Click the search button...,"@name click ""search""",1,correct,4,0
+Rishi,live,target,Click the Search button,"@name click ""Search""",Click the search button.,"@name click ""search""",1,correct,4,0
+Rishi,hold,target,Double click Report,"@name double ""Report""",Double-click report.,"@name double ""report""",1,correct,3,0
+Rishi,live,target,Double click Report,"@name double ""Report""",Double-click report.,"@name double ""report""",1,correct,3,0
+Rishi,hold,target,Right click Archive,"@name right ""Archive""",Right-click archive...,"@name right ""archive""",1,correct,3,0
+Rishi,live,target,Right click Archive,"@name right ""Archive""",Right-click archive.,"@name right ""archive""",1,correct,3,0
+Rishi,hold,target,Circle Archive,"@name circle ""Archive""",Circle Archive...,"@name circle ""Archive""",1,correct,2,0
+Rishi,live,target,Circle Archive,"@name circle ""Archive""",Circle Archive.,"@name circle ""Archive""",1,correct,2,0
+Rishi,hold,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N...","open ""calculator""
+press cmd+n",1,correct,6,0
+Rishi,live,chain,"Open Calculator, then press Command N","open ""Calculator""
+press cmd+n","Open calculator, then press Command N.","open ""calculator""
+press cmd+n",1,correct,6,0
+Rishi,hold,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy...","press cmd+a
+press cmd+c",1,correct,4,0
+Rishi,live,chain,"Select all, then copy","press cmd+a
+press cmd+c","Select all, then copy.","press cmd+a
+press cmd+c",1,correct,4,0
+Rishi,hold,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open Safari, then press Command L...","open ""Safari""
+press cmd+l",1,correct,6,0
+Rishi,live,chain,"Open Safari, then press Command L","open ""Safari""
+press cmd+l","Open safari, then press Command L.","open ""safari""
+press cmd+l",1,correct,6,0
+Rishi,hold,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search...","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Rishi,live,chain,"Search for invoice, then press Search","@search ""invoice""
+@name click ""Search""","Search for invoice, then press search.","@search ""invoice""
+@name click ""Search""",1,correct,6,0
+Rishi,hold,payload,Type Hello world,"type ""Hello world""",Type «hello world»...,"type ""«hello world»...""",1,wrong,3,0
+Rishi,live,payload,Type Hello world,"type ""Hello world""",Type «hello world».,"type ""«hello world».""",1,wrong,3,0
+Rishi,hold,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog...,"type ""a cat and a dog...""",1,wrong,6,0
+Rishi,live,payload,Type a cat and a dog,"type ""a cat and a dog""",Type a cat and a dog.,"type ""a cat and a dog.""",1,wrong,6,0
+Rishi,hold,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click delete.,"type ""hello and then click delete.""",1,wrong,6,0
+Rishi,live,payload,Type hello and then click Delete,"type ""hello and then click Delete""",Type hello and then click delete.,"type ""hello and then click delete.""",1,wrong,6,0
+Rishi,hold,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice...,"press cmd+f
+type ""invoice""",1,correct,2,0
+Rishi,live,payload,Find invoice,"press cmd+f
+type ""invoice""",Find invoice.,"press cmd+f
+type ""invoice""",1,correct,2,0
+Rishi,hold,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Rishi,live,negative,Do not open Calculator,,Do not open calculator.,,0,rejected,4,0
+Rishi,hold,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Rishi,live,negative,I said copy yesterday,,I said copy yesterday.,,0,rejected,4,0
+Rishi,hold,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Rishi,live,negative,Is the search button visible,,Is the search button visible?,,0,rejected,5,0
+Rishi,hold,negative,We can scroll down later,,We can scroll down later...,,0,rejected,5,0
+Rishi,live,negative,We can scroll down later,,We can scroll down later.,,0,rejected,5,0
+Rishi,hold,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Rishi,live,negative,Open source software is useful,,Open source software is useful.,"open ""source software is useful""",1,false_activation,5,0
+Rishi,hold,negative,It was a lovely day,,It was a lovely day...,,0,rejected,5,0
+Rishi,live,negative,It was a lovely day,,It was a lovely day.,,0,rejected,5,0

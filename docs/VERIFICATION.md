@@ -1,8 +1,40 @@
-# Local verification for Slipstream 0.2
+# Verification
+
+## Tern 0.3
+
+Measured on Apple silicon, macOS 27.3. See the [voice study](STUDY.md) for recognition and task completion.
+
+| Measurement | Result |
+| --- | ---: |
+| App on disk, including models | 44.2 MiB |
+| Compressed app | 36.8 MiB |
+| Idle physical footprint, floating controls visible | 18.2 MiB |
+| Idle RSS | 48.5 MiB |
+| Blood, 80,000 direct routes | 38.0 ms |
+| Freefall Python matcher, same requests | 258.6 ms |
+
+Idle memory is one post-launch sample before opening Home. The router benchmark repeats eight commands 10,000 times. It excludes process startup, speech, planning and desktop actions.
+
+The installed bundle matched the build. Signature and ZIP checks passed. Accessibility checks opened Home, History, Workflows, Settings and the text panel. Stop interrupted a five-second wait and History showed Stopped. The fixture tests verified both direct and model-driven actions. Hardware shortcuts and microphone capture remain untested.
+
+Run after building with Python 3.11+ available. The last two scripts open a disposable Mac window and use Accessibility. The planner test requires Apple Intelligence.
+
+```sh
+tests/check.sh
+tests/interface.sh
+tests/interruption.sh
+tests/speech.sh
+tests/replay.sh --accurate
+tests/replay.sh --continuous --accurate
+tests/voice-session.sh
+WITH_MODEL=1 tests/fixture.sh
+```
+
+## Earlier build · Slipstream 0.2
 
 Measured on 30 December 2026 on this Apple silicon Mac running macOS 27.3. These are local observations. Freefall source and test assets came from revision `07f946267b24154658c5506bef07ae13e83a074e`.
 
-## Local Wispr Flow replay
+### Local Wispr Flow replay
 
 The test selected the 100 newest matching recordings by row ID with English language detection, 16 kHz mono PCM16 WAV audio and nonempty raw ASR references. Total audio was 941.62 seconds, containing 2,916 reference words. This is a convenience sample from one speaker. The recognizers share no ground truth. Wispr can also make mistakes.
 
@@ -20,7 +52,7 @@ Decoder times cover conversion and speech processing in an accelerated replay, i
 
 A five-minute digital silence test ran in 0.103 seconds of decoding with 82.3 MiB process peak RSS. Before suppressing prolonged silent buffers the same test took 3.118 seconds and peaked at 105.8 MiB. Appending a spoken command to the silence yielded exactly one turn before finalization. These numbers exclude microphone hardware and GUI updates. Real room noise can keep the encoder active.
 
-## App and command costs
+### App and command costs
 
 - The executable is 4,558,080 bytes. The installed bundle uses 43.0 MiB on disk, including the INT4 speech weights and Silero VAD. The ZIP is 37,401,538 bytes (35.7 MiB). For context, the [Freefall 0.4.0 release](https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0) listed a 149,816,479-byte macOS DMG. The features and packaging differ. Freefall's [local speech weights](https://github.com/walidboulanouar/freefall/blob/07f946267b24154658c5506bef07ae13e83a074e/README.md) are separate.
 - The running app with the idle pill measured 46.4 MiB RSS, 18.5 MiB physical footprint in vmmap, and 0.0% CPU at one idle sample. After exercising the library and interrupting a task, physical footprint measured 50.1 MiB. These measures exclude Apple Intelligence services.
@@ -28,7 +60,7 @@ A five-minute digital silence test ran in 0.103 seconds of decoding with 82.3 Mi
 - The upstream [pause.wav](https://github.com/walidboulanouar/freefall/blob/07f946267b24154658c5506bef07ae13e83a074e/tests/fixtures/voice-bench/pause.wav) drove a real Freefall FixtureApp search in three cold CLI runs. Speech decoding, Blood routing, accessible field insertion and a Search press took 0.52, 0.49 and 0.48 seconds wall time. Median process peak RSS was 92.8 MiB. A separate process verified the results after every run. These times include CLI launch and greedy file decoding. They exclude fixture startup and the separate verification process.
 - Freefall’s own speed harness uses a simulated desktop, STT, planner and decision latencies. There is no equivalent full-session speedup claim.
 
-## Functional checks
+### Functional checks
 
 - Blood check, 10 tests and lint passed. Both installed and built bundles passed signature verification and compared byte for byte. ZIP integrity passed.
 - All 11 generated utterances in the file decoder suite and all 11 in the streaming release suite routed correctly. Four spoken requests in one continuous stream with two-second gaps yielded four separate actions before finalization in both speed settings. The first request was “Open Calculator, then press Command N.” The English model sometimes heard “Command Al” for Command L, which the shortcut parser handles.

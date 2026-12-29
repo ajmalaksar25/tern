@@ -1,0 +1,76 @@
+# Using Tern
+
+Open the bird menu → **Permissions…**. Grant Accessibility for actions, Microphone for voice, Input Monitoring for takeover and Screen Recording for OCR or vision. Reopen Tern after changing permissions. Local builds are ad hoc signed. macOS can prompt again after a rebuild.
+
+## Controls
+
+<img src="images/Idle.png" alt="Live, type and Home controls" width="128">
+
+The floating strip opens live mode, text entry and Home. Hide it from the bird menu. Change shortcut modifiers in Settings.
+
+- Hold **⌃⌥ Space** and release to submit one request.
+- Press **⌃⌥ L** to listen across turns. Pause between commands. A new partial transcript interrupts current work. Say “Stop listening” to end the session.
+- Press **⌃⌥ Return** to type. Return submits.
+- Click **Stop** or press **Esc** to interrupt. With permission, physical input also interrupts a running menu-bar task. Events already sent cannot be recalled.
+
+Live mode can interpret nearby speech as a command. Use **Preview actions** to inspect the plan first. A planner preview shows only the next step.
+
+| Mode | Example | Effect |
+| --- | --- | --- |
+| Preview actions | Open Calculator, then press Command N | Show the plan |
+| Control Mac | Click the Search button | Act in the foreground |
+| Background | List controls | Inspect a target app |
+| Guide | Circle Archive | Mark the matching control |
+
+Choose **Show last result** for details. Use **Again** to repeat the last successful request.
+
+## Workflows
+
+Choose **History → … → Save as Workflow**, or **Workflows → +**. Give it a unique name and enter one command per line. Click **Run** or say “Run workflow” followed by its name.
+
+```text
+Open TextEdit
+Press Command N
+Type "Hello" then press Return
+```
+
+Unquoted text after “type” stays literal through the end of that line. Speech recognition can change casing and punctuation. Type exact strings when they matter.
+
+Requests stay in memory unless you enable **Keep history on this Mac**. Turning it off removes saved history. Workflows save locally and independently, including dictated text. Tern does not archive audio or screen images.
+
+## Terminal
+
+```sh
+build/tern doctor
+build/tern route 'Select all, then copy'
+build/tern dry-run 'Open Safari then press Command L'
+build/tern transcribe recording.aiff
+build/tern dry-run --audio recording.aiff
+build/tern background --app TextEdit 'list controls'
+build/tern guide 'circle 400 300 45'
+build/tern dry-run --workflow $'open Calculator\npress Command N'
+build/tern dry-run --lines $'move 120 180\nclick 120 180 right\ndrag 120 180 420 320\npress cmd+z'
+```
+
+Use `drive` for real input. CLI tasks have no menu-bar takeover monitor. `--lines` accepts Freefall commands. Coordinates start at the top left of the pointer’s display. Refresh control IDs after each action. Region OCR and clipboard copies include any visible window in the rectangle.
+
+## TinyASR
+
+The [Blood engine](../engine) parses commands, recognizes session controls, resolves names, advances ordered goals and checks completion. [Swift](../mac) connects the UI, audio and [Freefall executor](https://github.com/walidboulanouar/freefall/tree/07f946267b24154658c5506bef07ae13e83a074e/app/Sources).
+
+[Telegram’s model](https://huggingface.co/TelegramMessenger/TinyASR) runs through [TinyASR’s Rust library](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84). Setup uses Cargo with Rust 2024 support to compile that dependency. Subsequent app builds link its C interface. To skip Cargo entirely during setup and build, supply that revision’s arm64 macOS static library with the `c-api` feature.
+
+```sh
+export TINYASR_LIB=/absolute/path/to/libtinyasr.a
+./build.sh
+```
+
+The first build downloads pinned sources, Blood and verified model files. The installed app runs offline. Speech uses English, one decoding thread and beam 4 by default. **Faster** uses beam 1. File transcription uses greedy decoding.
+
+## Limits
+
+**Direct commands only** skips Apple Intelligence. Automatic mode can use the on-device planner for unmatched requests. Visual questions need macOS 27 and a compatible model. Custom controls and background windows vary by app.
+
+[Skydive](https://openai.com/index/meet-skydive/) inspired the interaction. Tern handles discrete turns and keeps short session context. It lacks continuous video reasoning, full-duplex conversation and Freefall’s Python confirmation layer. A model can misread screen text or report success early. Check important results.
+
+[Voice study](STUDY.md) · [Tests and measurements](VERIFICATION.md) · [Home](../README.md)

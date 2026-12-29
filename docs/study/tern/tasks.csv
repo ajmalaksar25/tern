@@ -1,0 +1,31 @@
+voice,mode,task,outcome,elapsed_ms
+Samantha,hold,"Search for invoice, then press Search",verified,705
+Samantha,hold,Click invoice result two,verified,377
+Samantha,hold,Click the Search button,verified,410
+Daniel,hold,"Search for invoice, then press Search",verified,709
+Daniel,hold,Click invoice result two,verified,375
+Daniel,hold,Click the Search button,verified,366
+Karen,hold,"Search for invoice, then press Search",verified,713
+Karen,hold,Click invoice result two,verified,358
+Karen,hold,Click the Search button,verified,355
+Moira,hold,"Search for invoice, then press Search",verified,713
+Moira,hold,Click invoice result two,verified,352
+Moira,hold,Click the Search button,verified,353
+Rishi,hold,"Search for invoice, then press Search",verified,712
+Rishi,hold,Click invoice result two,verified,351
+Rishi,hold,Click the Search button,verified,341
+Samantha,live,"Search for invoice, then press Search",verified,814
+Samantha,live,Click invoice result two,verified,486
+Samantha,live,Click the Search button,verified,463
+Daniel,live,"Search for invoice, then press Search",verified,814
+Daniel,live,Click invoice result two,verified,494
+Daniel,live,Click the Search button,verified,485
+Karen,live,"Search for invoice, then press Search",verified,836
+Karen,live,Click invoice result two,verified,489
+Karen,live,Click the Search button,verified,462
+Moira,live,"Search for invoice, then press Search",verified,800
+Moira,live,Click invoice result two,verified,564
+Moira,live,Click the Search button,verified,476
+Rishi,live,"Search for invoice, then press Search",verified,816
+Rishi,live,Click invoice result two,verified,491
+Rishi,live,Click the Search button,verified,467

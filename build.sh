@@ -14,7 +14,13 @@ nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -Osize -whole-mod
   .deps/asr/target/release/libtinyasr.a -Xlinker -dead_strip -o "$app/MacOS/Slipstream"
 strip -x "$app/MacOS/Slipstream"
 cp mac/Info.plist "$app/"
-cp models/* FREEFALL-LICENSE "$app/Resources/"
+cp models/en.tzf models/vad.onnx .deps/THIRD-PARTY-NOTICES.md .deps/UNICODE-LICENSE.txt FREEFALL-LICENSE "$app/Resources/"
+cp .deps/LICENSE "$app/Resources/BLOOD-LICENSE"
 cp .deps/asr/LICENSE "$app/Resources/TINYASR-LICENSE"
 codesign --force --sign - --identifier local.slipstream.agent build/Slipstream.app
-ln -sf Slipstream.app/Contents/MacOS/Slipstream build/slip
+if [ -L build/slip ]; then unlink build/slip; fi
+cat > build/slip <<'LAUNCH'
+#!/bin/sh
+exec "$(dirname "$0")/Slipstream.app/Contents/MacOS/Slipstream" "$@"
+LAUNCH
+chmod +x build/slip

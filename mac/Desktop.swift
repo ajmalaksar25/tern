@@ -29,13 +29,17 @@ struct Screen {
             guard let id = e.n, e.enabled != false, !e.role.contains("Secure") else { continue }
             entries[id] = entry
             var names: [String] = []
-            for item in [e.title, e.label, e.placeholder, e.help, e.value, e.id] {
+            for item in [e.title, e.label, e.placeholder, e.help, AXNode.textRoles.contains(e.role) ? nil : e.value, e.id] {
                 guard let item, !item.isEmpty else { continue }
                 let clean = item.components(separatedBy: .controlCharacters).joined(separator: " ")
                 if !names.contains(clean) { names.append(clean) }
             }
+            if let name = names.first {
+                let role = e.role.dropFirst(2)
+                names.append("\(name) \(role)")
+            }
             labels += "\(id)\t\(names.joined(separator: "\t"))\n"
-            text += "#\(id) \(e.role.dropFirst(2)) \(e.x),\(e.y) \(names.first ?? "")\n"
+            text += "#\(id) \(e.role.dropFirst(2)) \(names.first ?? "")\n"
         }
     }
 
@@ -59,18 +63,25 @@ struct Screen {
 
 @MainActor final class Ink {
     static let shared = Ink()
-    private let overlay = DrawOverlayController()
+    private var activeOverlay: DrawOverlayController?
     private var timer: Timer?
-    private let speaker = AVSpeechSynthesizer()
+    private var speaker: AVSpeechSynthesizer?
 
-    func speak(_ text: String) { speaker.speak(AVSpeechUtterance(string: text)) }
+    var active: Bool { activeOverlay != nil || speaker?.isSpeaking == true }
+
+    func speak(_ text: String) {
+        if speaker == nil { speaker = AVSpeechSynthesizer() }
+        speaker?.speak(AVSpeechUtterance(string: text))
+    }
 
     func clear() {
         timer?.invalidate()
         timer = nil
-        overlay.store.clear(byUser: true)
-        overlay.hide()
-        speaker.stopSpeaking(at: .immediate)
+        activeOverlay?.store.clear(byUser: true)
+        activeOverlay?.hide()
+        activeOverlay = nil
+        speaker?.stopSpeaking(at: .immediate)
+        speaker = nil
     }
 
     func draw(_ command: Command, mapping: Mapping, element: AXNode?) throws {
@@ -84,6 +95,7 @@ struct Screen {
         case .draw(let s): spec = s
         default: return
         }
+        let overlay = activeOverlay ?? DrawOverlayController()
         if spec.shape == .erase, let id = spec.id { overlay.store.erase(name: id); return }
         var placement = DrawGeometry.place(spec, mapping: mapping, element: element?.frame, bounds: bounds)
         if spec.shape == .answer && spec.nums.isEmpty {
@@ -97,12 +109,19 @@ struct Screen {
         }
         try overlay.store.add(DrawItem(spec: spec, place: place, start: BuddyModel.now, onElement: element != nil), element: element)
         guard timer == nil else { return }
+        activeOverlay = overlay
         overlay.show()
         let t = Timer(timeInterval: 1/30, repeats: true) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { t.invalidate(); return }
-                self.overlay.advanceSlipstream()
-                if self.overlay.store.items.isEmpty { self.overlay.hide(); t.invalidate(); self.timer = nil }
+                guard let current = self.activeOverlay else { t.invalidate(); return }
+                current.advanceSlipstream()
+                if current.store.items.isEmpty {
+                    current.hide()
+                    self.activeOverlay = nil
+                    t.invalidate()
+                    self.timer = nil
+                }
             }
         }
         timer = t
@@ -135,6 +154,10 @@ final class Desktop {
     }
 
     func parse(_ line: String) throws -> Command {
+        if line.hasPrefix("type "), let data = String(line.dropFirst(5)).data(using: .utf8),
+           let value = try? JSONDecoder().decode(String.self, from: data), !value.isEmpty {
+            return .type(text: value)
+        }
         guard let parsed = CommandParser.parse(line, width: map.shotW, height: map.shotH) else {
             throw Problem("Unknown command: \(line)")
         }
@@ -150,7 +173,12 @@ final class Desktop {
         let label = try JSONDecoder().decode(String.self, from: Data(chunks[2].utf8))
         let op = String(chunks[1])
         _ = observe()
-        let id = try Blood.match(label, screen.labels)
+        var id = try Blood.match(label, screen.labels)
+        if id == "?" && (op == "click" || op == "focus") {
+            let role = op == "click" ? "Button" : "TextField"
+            let candidate = try Blood.match(label + " " + role, screen.labels)
+            if !candidate.isEmpty { id = candidate }
+        }
         if id == "?" { throw Problem("Several controls match \(label). List controls and specify #N.") }
         if !id.isEmpty { return "\(op) #\(id)" }
         guard executor.targetApp == nil, mode != .background, CGPreflightScreenCaptureAccess() else {
@@ -168,6 +196,7 @@ final class Desktop {
 
     func perform(_ cmd: Command) async throws -> String {
         try Task.checkCancellation()
+        if cmd.isMutating { lastRead = "" }
         if mode == .guide && !cmd.isGuideSafe { throw Problem("Guide only points and explains") }
         if let id = cmd.element, screen.entries[id] == nil { _ = observe() }
         let entry = cmd.element.flatMap { screen.entries[$0] }
@@ -196,11 +225,38 @@ final class Desktop {
         if let e = entry {
             return try check(executor.executeElement(cmd, node: e.ref, expected: e.snapshot, mapping: map))
         }
-        return try check(executor.execute(cmd, mapping: map))
+        let result = executor.execute(cmd, mapping: map)
+        let via = try check(result)
+        if case .open = cmd, mode == .drive, let app = result.observed["opened_app"],
+           Apps.frontmost?.localizedName != app {
+            guard let opened = Apps.find(app), opened.activate() else { throw Problem("Could not bring \(app) forward") }
+            if Apps.frontmost?.processIdentifier != opened.processIdentifier {
+                throw Problem("Waiting for \(app) to come forward. No keys sent.")
+            }
+        }
+        return via
     }
 
     func check(_ result: ExecOutcome) throws -> String {
         guard result.ok else { throw Problem(result.error ?? "Execution failed") }
         return mode == .dryRun ? "dry-run (\(result.planned.count) events)" : result.via
+    }
+}
+
+extension Screen {
+    // Capture only the chosen window. Avoid copying a full Retina desktop or
+    // unrelated windows into the on-device model's prompt.
+    func windowImage() async throws -> CGImage {
+        guard CGPreflightScreenCaptureAccess(), let pid else { throw Problem("Window capture needs Screen Recording access and a target app") }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let w = content.windows.first(where: {
+            $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.frame.width > 1 && $0.frame.height > 1
+        }) else { throw Problem("No visible window in the target app") }
+        let config = SCStreamConfiguration()
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        config.width = Int(w.frame.width.rounded(.up))
+        config.height = Int(w.frame.height.rounded(.up))
+        return try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: config)
     }
 }

@@ -7,6 +7,9 @@ final class Speech {
     private let model: OpaquePointer
     private let file: OpaquePointer
     private var result = ""
+    // Only short utterances need a second chance. The recognizer itself
+    // keeps one second of leading context and compresses longer pauses.
+    private var shortAudio: [Float]? = []
     private struct Word: Decodable { var text: String; var join: Bool? }
     static let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
 
@@ -28,8 +31,8 @@ final class Speech {
 
     deinit { tinyasr_file_free(file); tinyasr_free(model) }
 
-    private func drain() throws {
-        while let p = tinyasr_file_next(file) {
+    private func drain(_ decoder: OpaquePointer) throws {
+        while let p = tinyasr_file_next(decoder) {
             let words = try JSONDecoder().decode([Word].self, from: Data(bytes: p, count: strlen(p)))
             for w in words {
                 if !result.isEmpty && w.join != true { result += " " }
@@ -40,12 +43,31 @@ final class Speech {
 
     func feed(_ buffer: AVAudioPCMBuffer) throws {
         tinyasr_file_push(file, buffer.floatChannelData![0], Int(buffer.frameLength))
-        try drain()
+        if let count = shortAudio?.count {
+            if count + Int(buffer.frameLength) <= 16000 {
+                shortAudio?.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+            } else { shortAudio = nil }
+        }
+        try drain(file)
     }
 
     func finish() throws -> String {
         tinyasr_file_finish(file)
-        try drain()
+        try drain(file)
+        if result.isEmpty, let samples = shortAudio, !samples.isEmpty {
+            // Silero and the encoder can miss a word at the very start
+            // of a recording. Re-align with silence without sleeping.
+            for beam: UInt32 in [1, 4] {
+                guard let alt = tinyasr_file_new(model, "en", beam, nil, 0) else { break }
+                defer { tinyasr_file_free(alt) }
+                let lead = [Float](repeating: 0, count: beam == 1 ? 3648 : 6400)
+                tinyasr_file_push(alt, lead, lead.count)
+                tinyasr_file_push(alt, samples, samples.count)
+                tinyasr_file_finish(alt)
+                try drain(alt)
+                if !result.isEmpty { break }
+            }
+        }
         guard !result.isEmpty else { throw Problem("No speech detected") }
         return result
     }
@@ -92,10 +114,14 @@ final class Microphone {
     private let queue = DispatchQueue(label: "speech", qos: .userInitiated)
     private var failure: Error?
     private var accepting = true
-    private let speech: Speech
+    private var speech: Speech?
 
     init() throws {
-        speech = try Speech()
+        // Start capture without waiting for model I/O. This serial queue
+        // processes the first buffer as soon as the model is available.
+        queue.async {
+            do { self.speech = try Speech() } catch { self.failure = error }
+        }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw Problem("No microphone available") }
@@ -106,7 +132,7 @@ final class Microphone {
             let converted = Result { try resampler.convert(b) }
             self.queue.async {
                 guard self.accepting, self.failure == nil else { return }
-                do { try self.speech.feed(converted.get()) } catch { self.failure = error }
+                do { try self.speech?.feed(converted.get()) } catch { self.failure = error }
             }
         }
         do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
@@ -120,7 +146,8 @@ final class Microphone {
             if cancel { return }
             let result = Result { () -> String in
                 if let error = self.failure { throw error }
-                return try self.speech.finish()
+                guard let speech = self.speech else { throw Problem("Speech model unavailable") }
+                return try speech.finish()
             }
             DispatchQueue.main.async { completion(result) }
         }

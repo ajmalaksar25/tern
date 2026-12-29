@@ -50,20 +50,23 @@ priv fn shortcut(s: str) -> str {
 priv fn chord(s: str) -> str {
     let k = s.replace("command", "cmd").replace("control", "ctrl").replace("option", "alt")
     k = k.replace(" plus ", "+").replace(" arrow", "").replace("space bar", "space")
-    k.replace(" ", "+").replace("-", "+")
+    k = k.replace("page down", "pagedown").replace("page up", "pageup").replace("forward delete", "forwarddelete")
+    if k.starts_with("the ") { k = k[4..k.len()].clone() }
+    if k.ends_with(" key") { k = k[0..k.len()-4].clone() }
+    k.replace(",", "").replace(" ", "+")
 }
 
 priv fn literal(s: str) -> bool {
-    s.starts_with("type ") || s.starts_with("dictate ") || s.starts_with("write exactly ")
+    s.starts_with("type ") || s.starts_with("type, ") || s.starts_with("type: ") || s.starts_with("dictate ") || s.starts_with("write exactly ")
 }
 
 priv fn step(raw: str, x: i32, y: i32) -> str {
     let t = raw.trim()
     let s = lower(t)
-    for p in ["type ", "dictate ", "write exactly "] {
+    for p in ["type ", "type, ", "type: ", "dictate ", "write exactly "] {
         if s.starts_with(p) {
             let body = t[p.len()..t.len()]
-            if body.starts_with("\"") || body.starts_with("#") && s.starts_with("type #") {
+            if s.starts_with("type #") && body.contains(" \"") && body.ends_with("\"") && !body.contains("\n") {
                 return "type $body"
             }
             return "type ${std.json.encode(body.clone())}"
@@ -72,6 +75,10 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
     while s.ends_with(".") || s.ends_with("!") || s.ends_with("?") || s.ends_with(",") {
         s = s[0..s.len()-1].clone()
     }
+    if s == "open a new tab" || s == "open new tab" { return "press cmd+t" }
+    if s == "open a new window" { return "press cmd+n" }
+    if s == "switch to the next tab" { return "press ctrl+tab" }
+    if s == "switch to the previous tab" { return "press ctrl+shift+tab" }
     let key = shortcut(s)
     if !key.is_empty() { return "press $key" }
     if s == "click" || s == "click here" { return "click $x $y" }
@@ -88,6 +95,8 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
     for p in ["open ", "switch to ", "launch ", "go to "] {
         if s.starts_with(p) {
             let name = t[p.len()..s.len()].trim()
+            if lower(name) == "text edit" { return "open \"TextEdit\"" }
+            if lower(name) == "quick time" { return "open \"QuickTime Player\"" }
             if name.starts_with("\"") { return "open $name" }
             if s.contains(" and ") || s.contains(" for ") || s.contains(" in ") || s.contains(" the ") { return "" }
             return "open ${std.json.encode(name)}"
@@ -105,9 +114,15 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
         if s.starts_with(p) {
             let label = t[p.len()..s.len()].trim()
             if label.is_empty() { return "" }
-            if label.starts_with("#") || (label.byte(0) >= 48 && label.byte(0) <= 57) { return t.clone() }
+
             let op = if p == "focus " { "focus" } else if p.starts_with("click") { "click" }
                 else if p == "circle " { "circle" } else if p == "highlight " { "highlight" } else { "point" }
+            if label.starts_with("#") || (label.byte(0) >= 48 && label.byte(0) <= 57 && label.contains(" ")) {
+                return "$op $label"
+            }
+            if lower(label).starts_with("the ") { label = label[4..label.len()].trim() }
+            if lower(label).ends_with(" button") { label = label[0..label.len()-7].trim() }
+            if label.starts_with("\"") && label.ends_with("\"") && label.len() >= 2 { label = label[1..label.len()-1].clone() }
             return "@name $op ${std.json.encode(label)}"
         }
     }
@@ -117,7 +132,7 @@ priv fn step(raw: str, x: i32, y: i32) -> str {
 
 priv fn plan(text: str, x: i32, y: i32) -> str {
     let t = text.trim()
-    for prefix in ["please ", "can you ", "could you "] {
+    for prefix in ["okay, ", "please ", "can you ", "could you ", "please "] {
         if lower(t).starts_with(prefix) { t = t[prefix.len()..t.len()].trim() }
     }
     let lines = Vec.new<str>()
@@ -127,7 +142,7 @@ priv fn plan(text: str, x: i32, y: i32) -> str {
         let next = end
         // Dictated content stays literal even when it resembles another instruction.
         if !literal(folded) {
-            for sep in [" and then ", " then ", " and ", "\n"] {
+            for sep in [" and then ", " then ", " and ", ". ", "\n"] {
                 let i = folded.find(sep) ?? t.len()
                 if i < end { end = i; next = i + sep.len() }
             }
@@ -150,4 +165,14 @@ test "compound and recognition punctuation" {
     assert plan("Scroll down.", 12, 9) == "scroll 12 9 0 360"
     assert plan("Click on Save.", 0, 0) == "@name click \"Save\""
     assert plan("Open Maps and explain the route", 0, 0) == ""
+}
+
+test "spoken key names and articles" {
+    assert plan("Okay, type: test and press enter",0,0) == "type \"test and press enter\""
+    assert plan("Press Command, L.",0,0) == "press cmd+l"
+    assert plan("Press the page down key",0,0) == "press pagedown"
+    assert plan("Click on #3.",0,0) == "click #3"
+    assert plan("click the Save button",0,0) == "@name click \"Save\""
+    assert plan("Open Notes. Type hello.",0,0) == "open \"Notes\"\ntype \"hello.\""
+    assert plan("type #hashtag",0,0) == "type \"#hashtag\""
 }

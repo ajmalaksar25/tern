@@ -1,0 +1,153 @@
+namespace slip
+
+// Freefall's instant commands, expressed as lines for its native executor.
+// A missing match passes the entire goal to the on-device planner.
+priv fn shortcut(s: str) -> str {
+    match s {
+        "select all" => "cmd+a",
+        "copy" => "cmd+c",
+        "cut" => "cmd+x",
+        "paste" => "cmd+v",
+        "paste and match style" => "cmd+shift+option+v",
+        "undo" => "cmd+z",
+        "redo" => "cmd+shift+z",
+        "save" => "cmd+s",
+        "save as" => "cmd+shift+s",
+        "new document" => "cmd+n",
+        "new window" => "cmd+n",
+        "close window" => "cmd+shift+w",
+        "minimize" => "cmd+m",
+        "hide app" => "cmd+h",
+        "switch apps" => "cmd+tab",
+        "full screen" => "cmd+ctrl+f",
+        "find" => "cmd+f",
+        "next tab" => "ctrl+tab",
+        "previous tab" => "ctrl+shift+tab",
+        "new tab" => "cmd+t",
+        "close tab" => "cmd+w",
+        "reopen tab" => "cmd+shift+t",
+        "address bar" => "cmd+l",
+        "refresh" => "cmd+r",
+        "reload" => "cmd+r",
+        "go back" => "cmd+[",
+        "go forward" => "cmd+]",
+        "zoom in" => "cmd+=",
+        "zoom out" => "cmd+-",
+        "page down" => "pagedown",
+        "page up" => "pageup",
+        "go to the top" => "cmd+up",
+        "go to the bottom" => "cmd+down",
+        "escape" => "esc",
+        "enter" => "return",
+        "return" => "return",
+        "tab" => "tab",
+        "delete" => "delete",
+        "backspace" => "backspace",
+        _ => "",
+    }
+}
+
+priv fn chord(s: str) -> str {
+    let k = s.replace("command", "cmd").replace("control", "ctrl").replace("option", "alt")
+    k = k.replace(" plus ", "+").replace(" arrow", "").replace("space bar", "space")
+    k.replace(" ", "+").replace("-", "+")
+}
+
+priv fn literal(s: str) -> bool {
+    s.starts_with("type ") || s.starts_with("dictate ") || s.starts_with("write exactly ")
+}
+
+priv fn step(raw: str, x: i32, y: i32) -> str {
+    let t = raw.trim()
+    let s = lower(t)
+    for p in ["type ", "dictate ", "write exactly "] {
+        if s.starts_with(p) {
+            let body = t[p.len()..t.len()]
+            if body.starts_with("\"") || body.starts_with("#") && s.starts_with("type #") {
+                return "type $body"
+            }
+            return "type ${std.json.encode(body.clone())}"
+        }
+    }
+    while s.ends_with(".") || s.ends_with("!") || s.ends_with("?") || s.ends_with(",") {
+        s = s[0..s.len()-1].clone()
+    }
+    let key = shortcut(s)
+    if !key.is_empty() { return "press $key" }
+    if s == "click" || s == "click here" { return "click $x $y" }
+    if s == "double click" || s == "double-click" { return "double $x $y" }
+    if s == "right click" || s == "right-click" { return "click $x $y right" }
+    if s == "stop" || s == "cancel" { return "@stop" }
+    if s == "again" || s == "do that again" { return "@again" }
+    if s == "read screen" || s == "read the screen" || s == "list controls" { return "@read" }
+    if s == "clear drawings" { return "clear" }
+    if s == "scroll down" { return "scroll $x $y 0 360" }
+    if s == "scroll up" { return "scroll $x $y 0 -360" }
+    if s == "scroll left" { return "scroll $x $y -360 0" }
+    if s == "scroll right" { return "scroll $x $y 360 0" }
+    for p in ["open ", "switch to ", "launch ", "go to "] {
+        if s.starts_with(p) {
+            let name = t[p.len()..s.len()].trim()
+            if name.starts_with("\"") { return "open $name" }
+            if s.contains(" and ") || s.contains(" for ") || s.contains(" in ") || s.contains(" the ") { return "" }
+            return "open ${std.json.encode(name)}"
+        }
+    }
+    if s.starts_with("press ") && !s.starts_with("press #") {
+        let k = s[6..s.len()].trim()
+        return "press ${chord(k)}"
+    }
+    if s.starts_with("find ") {
+        let target = t[5..s.len()].trim()
+        return "press cmd+f\ntype ${std.json.encode(target)}"
+    }
+    for p in ["click on ", "click ", "focus ", "point at ", "point to ", "show me ", "circle ", "highlight "] {
+        if s.starts_with(p) {
+            let label = t[p.len()..s.len()].trim()
+            if label.is_empty() { return "" }
+            if label.starts_with("#") || (label.byte(0) >= 48 && label.byte(0) <= 57) { return t.clone() }
+            let op = if p == "focus " { "focus" } else if p.starts_with("click") { "click" }
+                else if p == "circle " { "circle" } else if p == "highlight " { "highlight" } else { "point" }
+            return "@name $op ${std.json.encode(label)}"
+        }
+    }
+    // The host also accepts the full upstream line grammar verbatim.
+    ""
+}
+
+priv fn plan(text: str, x: i32, y: i32) -> str {
+    let t = text.trim()
+    for prefix in ["please ", "can you ", "could you "] {
+        if lower(t).starts_with(prefix) { t = t[prefix.len()..t.len()].trim() }
+    }
+    let lines = Vec.new<str>()
+    while !t.is_empty() {
+        let folded = lower(t)
+        let end = t.len()
+        let next = end
+        // Dictated content stays literal even when it resembles another instruction.
+        if !literal(folded) {
+            for sep in [" and then ", " then ", " and ", "\n"] {
+                let i = folded.find(sep) ?? t.len()
+                if i < end { end = i; next = i + sep.len() }
+            }
+        }
+        let a = step(t[0..end], x, y)
+        if a.is_empty() { return "" }
+        lines.push(move a)
+        t = t[next..t.len()].trim()
+    }
+    std.text.join(lines, "\n")
+}
+
+test "dictation never becomes an action" {
+    assert plan("TYPE Hi and then click Delete", 0, 0) == "type \"Hi and then click Delete\""
+    assert plan("type A\npress cmd+w",0,0) == "type \"A\\npress cmd+w\""
+}
+
+test "compound and recognition punctuation" {
+    assert plan("Please open Safari, then press Command L and type Hi.", 2, 9) == "open \"Safari\"\npress cmd+l\ntype \"Hi.\""
+    assert plan("Scroll down.", 12, 9) == "scroll 12 9 0 360"
+    assert plan("Click on Save.", 0, 0) == "@name click \"Save\""
+    assert plan("Open Maps and explain the route", 0, 0) == ""
+}

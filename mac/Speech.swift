@@ -148,6 +148,12 @@ final class LiveSpeech {
         self.turn = turn
         beam = accurate ? 4 : 1
         decoder = try Self.session(model, beam)
+        // Give the first word the same onset context as speech after a pause.
+        // Feed one silent chunk immediately, without delaying the microphone.
+        if turn != nil {
+            let lead = [Float](repeating: 0, count: 5120)
+            try consume(tinyasr_session_push(decoder, lead, lead.count), final: false)
+        }
     }
 
     private static func session(_ model: SpeechModel, _ beam: UInt32) throws -> OpaquePointer {

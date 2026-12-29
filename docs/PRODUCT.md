@@ -1,4 +1,4 @@
-# Slipstream
+# Tern
 
 Control a Mac by voice or text with Freefall's action vocabulary and Telegram TinyASR. Keep recognition, decisions and screen content on device. Direct actions must work with no language model or account. Multi-step work should observe changes, support correction and yield immediately to the user.
 

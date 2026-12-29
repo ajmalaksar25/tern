@@ -2,6 +2,10 @@
 # Pinned source-only sparse checkouts avoid downloading all TinyASR languages.
 set -euo pipefail
 cd "$(dirname "$0")"
+if [ -n "${TINYASR_LIB:-}" ] && [ ! -r "$TINYASR_LIB" ]; then
+  echo "Cannot read TINYASR_LIB: $TINYASR_LIB" >&2
+  exit 1
+fi
 mkdir -p .deps models build
 fetch() {
   local out=$1 hash=$2 url=$3
@@ -33,3 +37,8 @@ fetch .deps/en.gz 5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f
 fetch .deps/vad.gz 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 "$base/silero_vad.onnx.gz"
 gzip -dc .deps/en.gz > models/en.tzf
 gzip -dc .deps/vad.gz > models/vad.onnx
+
+# Only upstream TinyASR uses Cargo. The application links its static C ABI.
+if [ -z "${TINYASR_LIB:-}" ]; then
+  (cd .deps/asr && PATH="$HOME/.cargo/bin:$PATH" nice -n 12 cargo build --offline -j 1 --release --lib --features c-api)
+fi

@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 (cd engine && ../.deps/blood check && ../.deps/blood test && ../.deps/blood lint)
-codesign --verify --strict build/Slipstream.app
-slip=build/slip
+codesign --verify --strict build/Tern.app
+slip=build/tern
 "$slip" doctor
 "$slip" dry-run 'Open TextEdit. Press Command, N. Type, Hi and then press Delete.' | grep -F 'type "Hi and then press Delete."'
 "$slip" dry-run 'press page down' | grep -F 'press pagedown'

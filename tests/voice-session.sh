@@ -13,9 +13,9 @@ for trial in 1 2 3; do
     fixture=$!
     trap 'kill "$fixture" 2>/dev/null || true' EXIT
     sleep 1
-    build/slip background --app SlipFixture 'list controls' | grep -F 'No search yet'
-    /usr/bin/time -l build/slip background --app SlipFixture --audio build/ff-pause.wav
-    build/slip background --app SlipFixture 'list controls' | grep -F 'Results for Jev'
+    build/tern background --app SlipFixture 'list controls' | grep -F 'No search yet'
+    /usr/bin/time -l build/tern background --app SlipFixture --audio build/ff-pause.wav
+    build/tern background --app SlipFixture 'list controls' | grep -F 'Results for Jev'
     kill "$fixture"
     wait "$fixture" || true
     trap - EXIT

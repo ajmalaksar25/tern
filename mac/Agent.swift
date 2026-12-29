@@ -55,6 +55,11 @@ enum Blood {
         return try read { slip_route(bytes, bytes.count, Int32(x), Int32(y), $0, $1) }
     }
 
+    static func session(_ text: String) throws -> String {
+        let bytes = Array(text.trimmingCharacters(in: .punctuationCharacters).utf8)
+        return try read { slip_session(bytes, bytes.count, $0, $1) }
+    }
+
     static func match(_ name: String, _ rows: String) throws -> String {
         let n = Array(name.utf8), r = Array(rows.utf8)
         return try read { slip_resolve(n, n.count, r, r.count, $0, $1) }

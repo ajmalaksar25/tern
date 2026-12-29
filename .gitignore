@@ -3,3 +3,4 @@ build/
 models/
 engine/.blood*/
 .DS_Store
+__pycache__/

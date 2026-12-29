@@ -88,23 +88,34 @@ import Carbon
     private lazy var panel: NSPanel = {
         let p = VoicePanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 64),
                         styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.title = "Slipstream"
+        p.title = "Tern"
         p.isReleasedWhenClosed = false
         p.isFloatingPanel = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        input.frame = NSRect(x: 16, y: 16, width: 428, height: 32)
-        input.placeholderString = "Type a command and press Return"
-        input.bezelStyle = .roundedBezel
+        input.frame = NSRect(x: 20, y: 17, width: 376, height: 27)
+        input.placeholderString = "Type a command…"
+        input.isBezeled = false
+        input.drawsBackground = false
+        input.focusRingType = .none
+        input.setAccessibilityLabel("Command")
         input.font = .systemFont(ofSize: 16)
         input.target = self
         input.action = #selector(submit)
         p.contentView?.addSubview(input)
+        let send = NSButton(image: NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: "Run command")!,
+                            target: self, action: #selector(submit))
+        send.frame = NSRect(x: 405, y: 12, width: 40, height: 40)
+        send.isBordered = false
+        send.symbolConfiguration = .init(pointSize: 27, weight: .medium)
+        send.contentTintColor = .systemTeal
+        send.toolTip = "Submit (Return)"
+        p.contentView?.addSubview(send)
         p.center()
         OwnWindows.setKind(p.windowNumber, "command box")
         return p
     }()
     private var mic: Microphone?
-    private var mode = InputMode.drive
+    private var mode: InputMode { library.mode }
     private var worker: Task<Void, Never>?
     private var previous = ""
     private var turn = UUID()
@@ -112,7 +123,12 @@ import Carbon
     private var monitoring = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Slipstream")
+        if let path = Bundle.main.url(forResource: "mark", withExtension: "svg"), let mark = NSImage(contentsOf: path) {
+            mark.size = NSSize(width: 19, height: 19)
+            mark.isTemplate = true
+            item.button?.image = mark
+        } else { item.button?.title = "Tern" }
+        item.button?.setAccessibilityLabel("Tern")
         item.menu = menu
         Ink.shared.onIdle = { [weak self] in
             guard let self, self.mic == nil && self.worker == nil else { return }
@@ -121,6 +137,7 @@ import Carbon
         menu.autoenablesItems = false
         status.isEnabled = false
         menu.addItem(status)
+        add("Open Tern", #selector(home))
         typeMenu = add("Type a command…", #selector(typeCommand))
         liveMenu = add("Start live mode", #selector(toggleLive))
         add("History…", #selector(history))
@@ -132,14 +149,14 @@ import Carbon
         add("Show last result…", #selector(details))
         add("Stop and clear drawings", #selector(stop))
         menu.addItem(.separator())
-        for (title, mode) in [("Control Mac", InputMode.drive), ("Background", .background), ("Guide", .guide), ("Preview actions", .dryRun)] {
+        for (title, _, mode) in CommandLibrary.modes {
             let choice = add(title, #selector(choose(_:)))
             choice.representedObject = mode.rawValue
             choice.state = self.mode == mode ? .on : .off
         }
         menu.addItem(.separator())
         add("Permissions…", #selector(permissions))
-        add("Quit Slipstream", #selector(quit))
+        add("Quit Tern", #selector(quit))
         tap.agentBusy = { [weak self] in self?.worker != nil }
         tap.onDecision = { [weak self] decision, event in
             if decision == .interrupt && event.kind == .flagsChanged {
@@ -177,12 +194,19 @@ import Carbon
             self?.restoreFocus()
             self?.execute(text, workflow: workflow)
         }
+        library.onMode = { [weak self] mode in
+            guard let self else { return }
+            for entry in self.menu.items where entry.representedObject != nil {
+                entry.state = entry.representedObject as? String == mode.rawValue ? .on : .off
+            }
+        }
+        library.onLive = { [weak self] in self?.toggleLive() }
         library.onType = { [weak self] in self?.typeCommand() }
         library.onSettings = { [weak self] in self?.registerShortcuts() }
         library.onPermissions = { [weak self] in self?.permissions() }
         hud.toggle = { [weak self] in self?.toggleLive() }
         hud.type = { [weak self] in self?.typeCommand() }
-        hud.library = { [weak self] in self?.history() }
+        hud.library = { [weak self] in self?.home() }
         hud.cancel = { [weak self] in self?.stop() }
         hud.details = { [weak self] in self?.details() }
         registerShortcuts()
@@ -214,6 +238,7 @@ import Carbon
         if hud.phase == .idle { hud.update(.idle) }
     }
 
+    @objc private func home() { openLibrary("Home") }
     @objc private func settings() { openLibrary("Settings") }
     @objc private func workflows() { openLibrary("Workflows") }
     @objc private func history() { openLibrary("History") }
@@ -245,12 +270,11 @@ import Carbon
 
     @objc private func choose(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let next = InputMode(rawValue: raw) else { return }
-        for m in menu.items where m.representedObject != nil { m.state = m == sender ? .on : .off }
-        mode = next
+        library.mode = next
     }
     @objc private func details() {
         let alert = NSAlert()
-        alert.messageText = "Slipstream"
+        alert.messageText = "Tern"
         alert.informativeText = lastOutput
         alert.runModal()
     }
@@ -268,13 +292,13 @@ import Carbon
         }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        history()
+        home()
         return false
     }
     @objc private func typeCommand() {
         stop()
         restoreFocus()
-        panel.title = "Slipstream · " + mode.rawValue
+        panel.title = "Tern · " + library.modeTitle
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(input)
     }
@@ -368,16 +392,18 @@ import Carbon
     private var currentWorkflow = false
     private func execute(_ request: String, workflow: Bool = false) {
         let spoken = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = spoken.trimmingCharacters(in: .punctuationCharacters).lowercased()
-        if ["stop", "cancel", "stop listening", "end live mode"].contains(normalized) {
+        let directive: String
+        do { directive = workflow ? "" : try Blood.session(spoken) }
+        catch { stop(); failure(error.localizedDescription); return }
+        if directive == "@stop" {
             stop()
             return
         }
         interrupt()
         var body = spoken
         var multi = workflow
-        if !workflow && normalized.hasPrefix("run workflow ") {
-            let name = String(spoken.dropFirst("run workflow ".count)).trimmingCharacters(in: .punctuationCharacters)
+        if directive.hasPrefix("@workflow ") {
+            let name = String(directive.dropFirst("@workflow ".count)).trimmingCharacters(in: .punctuationCharacters)
             guard let saved = library.workflow(named: name) else {
                 failure("No workflow named “\(name)”")
                 if !live { stopMonitoring() }

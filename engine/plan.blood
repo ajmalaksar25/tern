@@ -291,3 +291,27 @@ test "spoken multi-step pointer actions" {
     assert plan("double click here", 7, 8) == "double 7 8"
     assert plan("right click #3", 0, 0) == ""
 }
+
+// Session commands apply to a whole turn, never to a fragment of dictation.
+// The host owns workflow storage and supplies text with outer punctuation trimmed.
+priv fn session(text: str) -> str {
+    let s = lower(text)
+    if s == "stop" || s == "cancel" || s == "stop listening" || s == "end live mode" { return "@stop" }
+    let prefix = "run workflow "
+    if s.starts_with(prefix) { return "@workflow ${text[prefix.len()..text.len()].trim()}" }
+    ""
+}
+
+@export("slip_session")
+pub fn directive(data: [u8], mut dest: [u8]) -> u64 {
+    send(session(std.text.from_utf8_slice(data) ?? ""), mut dest)
+}
+
+test "session controls preserve workflow names and literal text" {
+    assert session("Stop listening") == "@stop"
+    assert session("END LIVE MODE") == "@stop"
+    assert session("Run Workflow  Résumé") == "@workflow Résumé"
+    assert session("Type stop listening") == ""
+    assert session("Type run workflow Photos") == ""
+    assert session("Run workflow") == ""
+}

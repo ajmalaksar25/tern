@@ -120,7 +120,7 @@ struct Screen {
             MainActor.assumeIsolated {
                 guard let self else { t.invalidate(); return }
                 guard let current = self.activeOverlay else { t.invalidate(); return }
-                current.advanceSlipstream()
+                current.advanceTern()
                 if current.store.items.isEmpty {
                     current.hide()
                     self.activeOverlay = nil

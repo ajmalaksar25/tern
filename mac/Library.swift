@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import FreefallClient
+import FreefallCore
 import SwiftUI
 
 /// History, saved workflows and settings. Nothing leaves this Mac, and history
@@ -23,6 +24,15 @@ import SwiftUI
     var onSettings: (() -> Void)?
     var onPermissions: (() -> Void)?
     var onType: (() -> Void)?
+    var onLive: (() -> Void)?
+    var onMode: ((InputMode) -> Void)?
+    static let modes: [(title: String, icon: String, mode: InputMode)] = [
+        ("Control Mac", "cursorarrow", .drive), ("Background", "macwindow.on.rectangle", .background),
+        ("Guide", "scope", .guide), ("Preview actions", "eye", .dryRun)
+    ]
+    var mode = InputMode.drive { didSet { onMode?(mode) } }
+    var modeTitle: String { Self.modes.first { $0.mode == mode }?.title ?? mode.rawValue }
+    var modeIcon: String { Self.modes.first { $0.mode == mode }?.icon ?? "cursorarrow" }
     @ObservationIgnored private let defaults: UserDefaults
 
     /// 0 Control Option, 1 Command Option, 2 Control Shift.
@@ -38,7 +48,7 @@ import SwiftUI
     }
     fileprivate var history: [Entry] { didSet { saveHistory() } }
     fileprivate var workflows: [Workflow] { didSet { save(workflows, "workflows") } }
-    fileprivate var section = "History"
+    fileprivate var section = "Home"
     // View state lives here because @State needs a macro plugin that only ships with Xcode.
     fileprivate var selectedWorkflow: Workflow.ID?
     fileprivate var selectedEntry: Entry.ID?
@@ -128,7 +138,7 @@ import SwiftUI
         let window = LibraryWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 500),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "Slipstream"
+        window.title = "Tern"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -167,49 +177,77 @@ private final class LibraryWindow: NSWindow {
     }
 }
 
-private extension Color {
-    static let accentInk = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.43, green: 0.93, blue: 0.81, alpha: 1)
-            : NSColor(red: 0.0, green: 0.39, blue: 0.36, alpha: 1)
-    })
-}
-
 private struct LibraryView: View {
     let library: CommandLibrary
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Label("Slipstream", systemImage: "waveform.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(Color.accentInk)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 12)
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                tab("Home", "waveform")
                 tab("History", "clock")
-                tab("Workflows", "list.bullet.rectangle")
-                tab("Settings", "gearshape")
-                Spacer()
-                Label("On this Mac", systemImage: "lock")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
+                tab("Workflows", "square.stack.3d.up")
             }
-            .padding(EdgeInsets(top: 44, leading: 10, bottom: 14, trailing: 10))
-            .frame(width: 164)
-            .background(.quinary)
-            Divider()
+            .padding(4)
+            .background(Color.primary.opacity(0.045), in: Capsule())
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                Button { library.section = "Settings" } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 34, height: 34)
+                        .foregroundStyle(library.section == "Settings" ? Color.accentInk : .secondary)
+                        .background(library.section == "Settings" ? TernDesign.selected : .clear, in: Circle())
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings")
+                .help("Settings")
+                .padding(.trailing, 18)
+            }
+            .padding(.top, 18)
+            .padding(.bottom, 16)
             Group {
                 switch library.section {
                 case "Workflows": WorkflowsView(library: library)
                 case "Settings": SettingsView(library: library)
-                default: HistoryView(library: library)
+                case "History": HistoryView(library: library)
+                default: HomeView(library: library)
                 }
             }
-            .padding(.top, 14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            HStack {
+                Menu {
+                    ForEach(CommandLibrary.modes, id: \.mode.rawValue) { item in
+                        Button { library.mode = item.mode } label: {
+                            Label(item.title, systemImage: item.mode == library.mode ? "checkmark" : item.icon)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: library.modeIcon).foregroundStyle(Color.accentInk)
+                        Text(library.modeTitle)
+                    }.font(TernDesign.label).padding(.vertical, 8).contentShape(.rect)
+
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("Choose how Tern acts")
+                Spacer()
+                Button { library.onType?() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "keyboard")
+                        Text("Type")
+                        Text("\(library.modifiers)↩").foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(TernButton(kind: .surface))
+                .fixedSize()
+                .accessibilityLabel("Type a command")
+            }
+            .padding(.horizontal, TernDesign.gutter)
+            .frame(height: 62)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(TernDesign.surface)
         .ignoresSafeArea()
         .tint(Color.accentInk)
     }
@@ -217,16 +255,52 @@ private struct LibraryView: View {
     private func tab(_ title: String, _ symbol: String) -> some View {
         let selected = library.section == title
         return Button { library.section = title } label: {
-            Label(title, systemImage: symbol)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .foregroundStyle(selected ? Color.accentInk : Color.primary)
-                .background(selected ? Color.accentInk.opacity(0.14) : .clear, in: .rect(cornerRadius: 7))
-                .contentShape(.rect)
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                Text(title)
+            }
+            .font(TernDesign.label)
+            .padding(.horizontal, 14)
+            .frame(height: 31)
+            .foregroundStyle(selected ? Color.accentInk : Color.secondary)
+            .background(selected ? TernDesign.raised : .clear, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct HomeView: View {
+    let library: CommandLibrary
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 4)
+            Text("Tern").font(TernDesign.display).tracking(-0.8)
+            ZStack {
+                SoundRibbon()
+                TalkOrb { library.onLive?() }
+            }
+            .frame(minHeight: 122, maxHeight: 195)
+            Button { library.onLive?() } label: {
+                HStack(spacing: 8) {
+                    Text("Start live").font(.system(size: 16, weight: .semibold))
+                    Keycap("\(library.modifiers)L")
+                }
+            }.buttonStyle(.plain)
+            HStack(spacing: 6) {
+                Text("Hold")
+                Keycap(library.modifiers)
+                Keycap("Space")
+                Text("to talk")
+            }
+            .foregroundStyle(.secondary).font(.body)
+            .padding(.top, 14)
+            Spacer(minLength: 12)
+        }
+        .background(RadialGradient(colors: [TernDesign.mint.opacity(0.12), .clear],
+                                   center: .center, startRadius: 0, endRadius: 275))
     }
 }
 
@@ -236,12 +310,12 @@ private struct Header<Actions: View>: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.title2.weight(.semibold))
+            Text(title).font(TernDesign.heading)
             Spacer()
             actions
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 10)
+        .padding(.horizontal, TernDesign.gutter)
+        .padding(.bottom, 16)
     }
 }
 
@@ -254,8 +328,8 @@ private struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: "History") {
-                if !library.history.isEmpty {
+            if !library.history.isEmpty {
+                Header(title: "History") {
                     TextField("Search", text: $library.search)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 180)
@@ -263,19 +337,7 @@ private struct HistoryView: View {
                 }
             }
             if library.history.isEmpty {
-                Spacer(minLength: 0)
-                ContentUnavailableView {
-                    Label("What would you like to do?", systemImage: "waveform")
-                        .foregroundStyle(Color.accentInk)
-                } description: {
-                    Text("Hold \(library.modifiers)Space to talk or press \(library.modifiers)L for live mode.\nTry “Open Calculator, then press Command N.”")
-                        .lineSpacing(3)
-                } actions: {
-                    Button("Type a command   \(library.modifiers)↩", systemImage: "keyboard") { library.onType?() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                }
-                Spacer(minLength: 0)
+                ContentUnavailableView("No history yet", systemImage: "clock")
             } else if entries.isEmpty {
                 ContentUnavailableView.search(text: library.search)
             } else {
@@ -283,11 +345,8 @@ private struct HistoryView: View {
                     row(entry)
                 }
                 .scrollContentBackground(.hidden)
+                .padding(.horizontal, 12)
             }
-            Text(library.keepHistory ? "History is saved on this Mac." : "History is cleared when Slipstream quits.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(8)
         }
         .confirmationDialog("Clear all history?", isPresented: $library.confirmingClear) {
             Button("Clear History", role: .destructive) { library.history = [] }
@@ -299,15 +358,16 @@ private struct HistoryView: View {
             Image(systemName: symbol(entry.outcome))
                 .foregroundStyle(entry.outcome == "Failed" ? Color.red : entry.outcome == "Completed" ? Color.accentInk : Color.secondary)
                 .frame(width: 18)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.text)
-                    .lineLimit(library.selectedEntry == entry.id ? nil : 2)
-                Text("\(entry.outcome) · \(entry.date.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+                .accessibilityLabel(entry.outcome)
+                .help(entry.outcome)
+            Text(entry.text)
+                .lineLimit(library.selectedEntry == entry.id ? nil : 2)
             Spacer(minLength: 8)
+            Text(entry.date.formatted(date: Calendar.current.isDateInToday(entry.date) ? .omitted : .abbreviated,
+                                      time: .shortened))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize()
             Button("Run again", systemImage: "play.fill") { library.run(entry.text, workflow: entry.workflow == true) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -352,21 +412,19 @@ private struct WorkflowsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: "Workflows") {
-                Button("New Workflow", systemImage: "plus") { library.addWorkflow() }
-            }
             if library.workflows.isEmpty {
-                Spacer(minLength: 0)
-                ContentUnavailableView {
-                    Label("No workflows", systemImage: "list.bullet.rectangle")
-                } description: {
-                    Text("Save a set of commands under one name and run them together.")
-                } actions: {
-                    Button("Create Workflow") { library.addWorkflow() }
-                        .buttonStyle(.borderedProminent)
-                }
-                Spacer(minLength: 0)
+                Spacer()
+                Image(systemName: "square.stack.3d.up").font(.system(size: 38)).foregroundStyle(Color.accentInk)
+                Button("New Workflow", systemImage: "plus") { library.addWorkflow() }
+                    .buttonStyle(TernButton(kind: .primary))
+                    .padding(.top, 18)
+                Spacer()
             } else {
+                Header(title: "Workflows") {
+                    Button("New Workflow", systemImage: "plus") { library.addWorkflow() }
+                        .labelStyle(.iconOnly)
+                        .help("New Workflow")
+                }
                 Divider()
                 HStack(spacing: 0) {
                     List(library.workflows, selection: $library.selectedWorkflow) { workflow in
@@ -375,7 +433,7 @@ private struct WorkflowsView: View {
                             .padding(.vertical, 3)
                     }
                     .scrollContentBackground(.hidden)
-                    .frame(width: 172)
+                    .frame(width: 204)
                     Divider()
                     if let index = library.workflows.firstIndex(where: { $0.id == library.selectedWorkflow }) {
                         editor(library.workflows[index])
@@ -403,19 +461,17 @@ private struct WorkflowsView: View {
         }
         return VStack(alignment: .leading, spacing: 10) {
             TextField("Name", text: field(\.name))
-                .textFieldStyle(.roundedBorder)
-                .font(.title3)
-            Text("One command per line. Say “Run workflow” followed by its name.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .textFieldStyle(.plain)
+                .font(.title3.weight(.medium))
+                .help("Say “Run workflow” followed by its name")
             TextEditor(text: field(\.steps))
                 .font(.body.monospaced())
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 7))
+                .background(TernDesign.raised, in: .rect(cornerRadius: TernDesign.radius))
                 .overlay(alignment: .topLeading) {
                     if workflow.steps.isEmpty {
-                        Text("open Calculator\ntype 12 * 8\npress return")
+                        Text("One command per line")
                             .font(.body.monospaced())
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 11)
@@ -427,11 +483,8 @@ private struct WorkflowsView: View {
             HStack {
                 Button("Delete…", role: .destructive) { library.confirmingDelete = true }
                 Spacer()
-                Text("Saved automatically")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Button("Run", systemImage: "play.fill") { library.run(workflow.steps, workflow: true) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(TernButton(kind: .primary))
                     .disabled(workflow.steps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -462,7 +515,7 @@ private struct SettingsView: View {
                     LabeledContent("Type a command", value: "\(library.modifiers)Return")
                     LabeledContent("Live mode", value: "\(library.modifiers)L")
                 }
-                Section("Recognition and planning") {
+                Section("Models") {
                     Picker("Speech recognition", selection: $library.accurate) {
                         Text("Faster").tag(false)
                         Text("More accurate").tag(true)
@@ -471,13 +524,11 @@ private struct SettingsView: View {
                         Text("Automatic").tag(false)
                         Text("Direct commands only").tag(true)
                     }
-                    Text("Automatic uses the on-device model when direct commands don’t match.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .help("Automatic uses the local model when direct commands don’t match.")
                 }
                 Section("Privacy") {
                     Toggle("Keep history on this Mac", isOn: $library.keepHistory)
-                    Text("Saves the text of your requests, including anything you dictate. Audio and screen content are never saved. Turning this off removes the saved copy.")
+                    Text("Includes dictated text. Turn off to erase saved history.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

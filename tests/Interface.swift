@@ -25,6 +25,12 @@
         let library = CommandLibrary(defaults: defaults)
         let view = LibraryView(library: library)
         try render(view, "Empty", 760, 500)
+        var mode: InputMode?
+        library.onMode = { mode = $0 }
+        library.mode = .dryRun
+        precondition(mode == .dryRun && library.modeTitle == "Preview actions")
+        try render(view, "Compact", 660, 400, dark: true)
+        library.section = "History"
         let task = "Open Calculator\nPress Command N"
         library.record(task, outcome: "Completed", workflow: true)
         precondition(CommandLibrary(defaults: defaults).history.isEmpty)
@@ -52,7 +58,7 @@
         hud.live = true
         hud.title = "Open Calculator, then press Command N"
         hud.levels = [0.1, 0.5, 0.4, 0.9, 0.5, 0.7, 0.4, 0.3, 0.4, 0.8, 0.4, 0.2, 0.1]
-        try render(VoiceStrip(hud: hud), "Listening", 408, 62)
+        try render(VoiceStrip(hud: hud), "Listening", 408, 48)
         print("History, workflow, shortcut and rendering checks passed")
     }
 }

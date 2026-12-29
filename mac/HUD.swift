@@ -4,6 +4,7 @@ import FreefallClient
 
 final class VoicePanel: NSPanel {
     override var canBecomeKey: Bool { styleMask.contains(.titled) }
+    override func cancelOperation(_ sender: Any?) { orderOut(nil) }
     override func sendEvent(_ event: NSEvent) {
         if !InjectedInput.dropsAtOwnWindow(event.type, event.cgEvent) { super.sendEvent(event) }
     }
@@ -57,8 +58,8 @@ final class VoicePanel: NSPanel {
         }
         guard let panel, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
         let bounds = screen.visibleFrame
-        let w = min(phase == .idle ? 128 : 408, bounds.width - 16)
-        let h: CGFloat = phase == .idle ? 38 : 62
+        let w = min(phase == .idle ? TernDesign.idleStrip.width : TernDesign.stripWidth, bounds.width - 16)
+        let h = phase == .idle ? TernDesign.idleStrip.height : TernDesign.stripHeight
         let rect = NSRect(x: floor(bounds.midX - w / 2), y: bounds.minY + 10, width: w, height: h)
         if panel.frame != rect { panel.setFrame(rect, display: true) }
         if !panel.isVisible { panel.orderFrontRegardless() }
@@ -125,7 +126,7 @@ struct VoiceStrip: View {
     let hud: VoiceHUD
     private var idle: Bool { hud.phase == .idle }
     private var active: Bool { hud.phase == .listening || hud.phase == .working || hud.live }
-    private let mint = Color(red: 0.43, green: 0.93, blue: 0.81)
+    private let mint = TernDesign.mint
 
     private func control(_ icon: String, _ label: String, _ action: (() -> Void)?) -> some View {
         Button { action?() } label: {
@@ -141,7 +142,7 @@ struct VoiceStrip: View {
                 control("waveform", "Start live mode", hud.toggle).foregroundStyle(mint)
                 control("keyboard", "Type a command", hud.type)
                 Divider().frame(height: 14).overlay(.white.opacity(0.14))
-                control("clock.arrow.circlepath", "Open Slipstream", hud.library)
+                control("square.grid.2x2", "Open Tern", hud.library)
             } else {
                 if hud.phase == .listening {
                     HStack(spacing: 2) {
@@ -155,14 +156,18 @@ struct VoiceStrip: View {
                     Image(systemName: hud.phase == .failure ? "exclamationmark.circle" : "checkmark.circle")
                         .font(.title2).foregroundStyle(hud.phase == .failure ? Color.orange : mint).frame(width: 32)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                        Text(hud.title).font(.system(size: 14, weight: .medium))
-                            .truncationMode(hud.phase == .listening ? .head : .tail)
-                        Text(hud.detail.isEmpty ? (hud.live ? "Live · Say “stop listening” to finish" : "Release to run") : hud.detail)
-                            .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.68))
-                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-                .onTapGesture { if hud.phase == .result || hud.phase == .failure { hud.details?() } }
+                Text(hud.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .minimumScaleFactor(0.86)
+                    .truncationMode(hud.phase == .listening ? .head : .tail)
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                    .help(hud.detail.isEmpty ? (hud.live ? "Say “Stop listening” to finish" : "Release to run") : hud.detail)
+                    .onTapGesture { if hud.phase == .result || hud.phase == .failure { hud.details?() } }
+                if hud.live {
+                    Image(systemName: "mic.fill").foregroundStyle(mint)
+                        .accessibilityLabel("Live microphone")
+                }
                 control(active ? "stop.fill" : "xmark", active ? "Stop" : "Dismiss", hud.cancel)
                     .background(.white.opacity(0.12), in: Circle())
             }
@@ -170,7 +175,7 @@ struct VoiceStrip: View {
         .foregroundStyle(.white)
         .padding(.horizontal, idle ? 7 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(white: 0.095).opacity(0.98), in: Capsule())
+        .background(Color(rgb: 0x101D1C).opacity(0.98), in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.16)))
         .environment(\.colorScheme, .dark)
     }

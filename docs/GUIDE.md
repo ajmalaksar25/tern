@@ -46,6 +46,8 @@ Try “Open my files and go to Documents, then go to the Annual Reports folder�
 
 Filter **History** by Typed, Voice or Unfinished. Select a row to see the full command and outcome. The circular arrow runs it again. Use **… → Edit command** to change it first.
 
+Older commands without an input type appear under **All**. The trash button clears all history after confirmation, including hidden rows.
+
 New entries show how a command started and what interrupted it. Detailed errors stay in memory for this session.
 
 For repeat errors, use **Settings → App name corrections**. Enter just the name Tern heard and the intended app. Save to add or replace a correction. Corrections stay on this Mac and apply to app launches. Dictation and raw command lines stay literal.

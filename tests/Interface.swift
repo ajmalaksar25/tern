@@ -17,6 +17,15 @@
         try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "build/\(name).png"))
     }
 
+    // Compare the title area across states within the same run, independent of OS font rendering.
+    static func historyTitle(_ name: String) throws -> Data {
+        let file = URL(fileURLWithPath: "build/\(name).png")
+        let bitmap = NSBitmapImageRep(data: try Data(contentsOf: file))!
+        let area = CGRect(x: 20, y: 78, width: 130, height: 36)
+        let title = bitmap.cgImage!.cropping(to: area)!
+        return NSBitmapImageRep(cgImage: title).representation(using: .png, properties: [:])!
+    }
+
     @MainActor static func main() throws {
         _ = NSApplication.shared
         let suite = "local.slipstream.test.\(UUID())"
@@ -85,6 +94,21 @@
         library.keepHistory = false
         try render(view, "History", 660, 400)
         try render(view, "HistoryDark", 760, 500, dark: true)
+        library.historyFilter = "Voice"
+        try render(view, "HistoryVoice", 760, 500, dark: true)
+        library.search = "no such command"
+        try render(view, "HistoryNoMatch", 660, 400)
+        library.search = ""
+        library.history.removeAll { $0.source == .voice }
+        library.history[0].source = nil
+        try render(view, "HistoryNoVoice", 760, 500, dark: true)
+        library.history = []
+        try render(view, "HistoryEmpty", 660, 400)
+        for (filled, empty) in [("HistoryVoice", "HistoryNoVoice"), ("History", "HistoryNoMatch"), ("History", "HistoryEmpty")] {
+            let before = try historyTitle(filled)
+            let after = try historyTitle(empty)
+            precondition(before == after, "History toolbar moved in \(empty)")
+        }
         library.addWorkflow(steps: task)
         library.workflows[0].name = "Calculate"
         precondition(CommandLibrary(defaults: defaults).workflow(named: "calculate") == task)

@@ -505,6 +505,7 @@ private struct Header<Actions: View>: View {
 private struct HistoryView: View {
     @Bindable var library: CommandLibrary
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searching: Bool
 
     private var entries: [CommandLibrary.Entry] {
@@ -527,29 +528,35 @@ private struct HistoryView: View {
                 Picker("Filter history", selection: $library.historyFilter) {
                     ForEach(["All", "Typed", "Voice", "Unfinished"], id: \.self) { Text($0) }
                 }
-                .labelsHidden().fixedSize().accessibilityLabel("Filter history")
+                .labelsHidden().fixedSize()
                 TextField("Search history", text: $library.search)
                     .textFieldStyle(.roundedBorder).frame(width: 180)
                     .focused($searching).accessibilityLabel("Search history")
-                Menu {
-                    Button("Clear history…", role: .destructive) { library.confirmingClear = true }
-                        .disabled(library.history.isEmpty)
-                } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("History options")
-            }
-            if library.history.isEmpty && library.running == nil {
-                ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Typed and spoken commands appear here."))
-            } else if results.isEmpty {
-                ContentUnavailableView("No matching commands", systemImage: "magnifyingglass", description: Text("Change the filter or search term."))
-            } else {
-                List(results, selection: $library.selectedEntry) { entry in
-                    row(entry)
+                Button {
+                    library.confirmingClear = true
+                } label: {
+                    Image(systemName: "trash").font(.system(size: 14))
+                        .frame(width: 28, height: 28).contentShape(.rect)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 12)
+                .buttonStyle(.borderless)
+                .help("Clear all history…")
+                .accessibilityLabel("Clear all history")
+                .disabled(library.history.isEmpty)
             }
+            // Keep the scroll area mounted so its empty state never moves the toolbar.
+            List(results, selection: $library.selectedEntry) { entry in
+                row(entry)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 12)
+            .accessibilityHidden(results.isEmpty)
+            .overlay {
+                if results.isEmpty {
+                    emptyState.transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: library.historyFilter)
         }
         .onChange(of: library.focusSearch, initial: true) { _, focus in
             if focus {
@@ -557,8 +564,44 @@ private struct HistoryView: View {
                 library.focusSearch = false
             }
         }
-        .confirmationDialog("Clear all history?", isPresented: $library.confirmingClear) {
-            Button("Clear History", role: .destructive) { library.history = [] }
+        .confirmationDialog("Clear all history?", isPresented: $library.confirmingClear, titleVisibility: .visible) {
+            Button("Clear All History", role: .destructive) {
+                library.selectedEntry = nil
+                library.history = []
+                resetFilters()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This also clears commands hidden by filters. Saved workflows are kept.")
+        }
+    }
+
+    private func resetFilters() {
+        library.search = ""
+        library.historyFilter = "All"
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if library.history.isEmpty && library.running == nil {
+            ContentUnavailableView("No history yet", systemImage: "clock",
+                                   description: Text("Typed and spoken commands appear here."))
+        } else {
+            let message = switch (library.search.isEmpty, library.historyFilter) {
+            case (true, "Voice"): "No voice commands"
+            case (true, "Typed"): "No typed commands"
+            case (true, "Unfinished"): "No unfinished commands"
+            default: "No matching commands"
+            }
+            ContentUnavailableView {
+                Label(message, systemImage: "magnifyingglass")
+            } description: {
+                if library.search.isEmpty, ["Voice", "Typed"].contains(library.historyFilter),
+                   library.history.contains(where: { $0.source == nil }) {
+                    Text("Older commands have no input type.")
+                }
+            } actions: {
+                Button("Show all history", action: resetFilters)
+            }
         }
     }
 

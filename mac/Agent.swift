@@ -26,7 +26,9 @@ private struct Decision {
     }
 
     func line(_ desk: Desktop) throws -> String {
-        let quoted = String(decoding: try JSONEncoder().encode(argument), as: UTF8.self)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let quoted = String(decoding: try encoder.encode(argument), as: UTF8.self)
         switch action {
         case "click", "focus", "point", "circle":
             guard desk.screen.entries[id] != nil else { throw Problem("Planner named a missing control #\(id)") }
@@ -152,7 +154,7 @@ final class Agent {
             } else {
                 line = step.hasPrefix("@name ") ? try await desk.named(step) : step
             }
-            let command = try desk.parse(line)
+            let command = try desk.parse(line, correctNames: !raw)
             if listening, case .say(let text) = command {
                 // Display responses during live mode to keep them out of the microphone.
                 result = text

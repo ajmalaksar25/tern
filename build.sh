@@ -15,7 +15,7 @@ cp docs/brand/mark.svg "$app/Resources/"
 bash build-swift.sh
 nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -Osize -whole-module-optimization -parse-as-library \
   -I build -I .deps/asr/include -import-objc-header mac/Bridge.h \
-  mac/{Agent,Desktop,Speech,Design,HUD,Library,App}.swift build/Freefall{Core,Client}.o build/libslip.a \
+  mac/{Agent,AppNames,Desktop,Speech,Design,HUD,Library,App}.swift build/Freefall{Core,Client}.o build/libslip.a \
   "$asr" -Xlinker -dead_strip -o "$app/MacOS/Tern"
 strip -x "$app/MacOS/Tern"
 cp mac/Info.plist "$app/"

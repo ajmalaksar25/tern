@@ -3,5 +3,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -parse-as-library \
   -I build -I .deps/asr/include -import-objc-header mac/Bridge.h \
-  mac/{Agent,Desktop}.swift tests/Interruption.swift build/Freefall{Core,Client}.o build/libslip.a -o build/interruption
+  mac/{Agent,AppNames,Desktop}.swift tests/Interruption.swift build/Freefall{Core,Client}.o build/libslip.a -o build/interruption
 build/interruption

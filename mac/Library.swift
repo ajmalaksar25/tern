@@ -13,6 +13,9 @@ import SwiftUI
         var text: String
         var outcome: String
         var workflow: Bool?
+        var failure: String?
+        // Errors can contain window details. Only keep them for this session.
+        enum CodingKeys: CodingKey { case id, date, text, outcome, workflow }
     }
     fileprivate struct Workflow: Identifiable, Codable {
         var id = UUID()
@@ -24,6 +27,7 @@ import SwiftUI
     var onSettings: (() -> Void)?
     var onPermissions: (() -> Void)?
     var onType: (() -> Void)?
+    var onEdit: ((String) -> Void)?
     var onLive: (() -> Void)?
     var onMode: ((InputMode) -> Void)?
     static let modes: [(title: String, icon: String, mode: InputMode)] = [
@@ -39,6 +43,12 @@ import SwiftUI
     var shortcutIndex: Int { didSet { setting(shortcutIndex, "shortcutIndex") } }
     var accurate: Bool { didSet { setting(accurate, "accurate") } }
     var directOnly: Bool { didSet { setting(directOnly, "directOnly") } }
+
+    fileprivate var aliases: [String: String] {
+        didSet { defaults.set(aliases, forKey: AppNames.preference) }
+    }
+    fileprivate var heardName = ""
+    fileprivate var intendedName = ""
 
     fileprivate var keepHistory: Bool {
         didSet {
@@ -60,6 +70,7 @@ import SwiftUI
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        aliases = AppNames.load(defaults)
         shortcutIndex = min(max(defaults.integer(forKey: "shortcutIndex"), 0), 2)
         accurate = defaults.object(forKey: "accurate") as? Bool ?? true
         directOnly = defaults.bool(forKey: "directOnly")
@@ -77,8 +88,17 @@ import SwiftUI
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func record(_ text: String, outcome: String, workflow: Bool) {
-        history.insert(Entry(text: text, outcome: outcome, workflow: workflow), at: 0)
+    func record(_ text: String, outcome: String, workflow: Bool, failure: String? = nil) {
+        history.insert(Entry(text: text, outcome: outcome, workflow: workflow, failure: failure), at: 0)
+    }
+
+    fileprivate func saveCorrection() {
+        let key = AppNames.key(heardName)
+        let app = intendedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !app.isEmpty else { return }
+        aliases[key] = app
+        heardName = ""
+        intendedName = ""
     }
 
     func workflow(named name: String) -> String? {
@@ -360,14 +380,24 @@ private struct HistoryView: View {
                 .frame(width: 18)
                 .accessibilityLabel(entry.outcome)
                 .help(entry.outcome)
-            Text(entry.text)
-                .lineLimit(library.selectedEntry == entry.id ? nil : 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.text)
+                    .lineLimit(library.selectedEntry == entry.id ? nil : 2)
+                if let failure = entry.failure {
+                    Text(failure).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(library.selectedEntry == entry.id ? nil : 2)
+                }
+            }
             Spacer(minLength: 8)
             Text(entry.date.formatted(date: Calendar.current.isDateInToday(entry.date) ? .omitted : .abbreviated,
                                       time: .shortened))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize()
+            if entry.outcome == "Failed" && entry.workflow != true {
+                Button("Edit") { library.onEdit?(entry.text) }
+                    .buttonStyle(.borderless)
+            }
             Button("Run again", systemImage: "play.fill") { library.run(entry.text, workflow: entry.workflow == true) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -525,6 +555,29 @@ private struct SettingsView: View {
                         Text("Direct commands only").tag(true)
                     }
                     .help("Automatic uses the local model when direct commands don’t match.")
+                }
+                Section("App name corrections") {
+                    ForEach(library.aliases.keys.sorted(), id: \.self) { key in
+                        HStack {
+                            Text(key)
+                            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                            Text(library.aliases[key] ?? "").fontWeight(.medium)
+                            Spacer()
+                            Button("Remove", systemImage: "minus.circle") { library.aliases[key] = nil }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless)
+                                .accessibilityLabel("Remove correction for \(key)")
+                        }
+                    }
+                    HStack {
+                        TextField("What Tern heard", text: $library.heardName)
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                        TextField("App name", text: $library.intendedName)
+                            .onSubmit { library.saveCorrection() }
+                        Button("Save") { library.saveCorrection() }
+                            .disabled(AppNames.key(library.heardName).isEmpty ||
+                                      library.intendedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .textFieldStyle(.roundedBorder)
                 }
                 Section("Privacy") {
                     Toggle("Keep history on this Mac", isOn: $library.keepHistory)

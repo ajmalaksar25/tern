@@ -202,6 +202,10 @@ import Carbon
         }
         library.onLive = { [weak self] in self?.toggleLive() }
         library.onType = { [weak self] in self?.typeCommand() }
+        library.onEdit = { [weak self] text in
+            self?.input.stringValue = text
+            self?.typeCommand()
+        }
         library.onSettings = { [weak self] in self?.registerShortcuts() }
         library.onPermissions = { [weak self] in self?.permissions() }
         hud.toggle = { [weak self] in self?.toggleLive() }
@@ -451,7 +455,7 @@ import Carbon
         worker = nil
         if !live && !Ink.shared.active { stopMonitoring() }
         let outcome = failed ? "Failed" : result == "Stopped" ? "Stopped" : mode == .dryRun ? "Previewed" : "Completed"
-        library.record(current, outcome: outcome, workflow: currentWorkflow)
+        library.record(current, outcome: outcome, workflow: currentWorkflow, failure: failed ? result : nil)
         if !failed && result != "Stopped" && (try? Blood.plan(current)) != "@again" {
             previous = current
             lastWorkflow = currentWorkflow

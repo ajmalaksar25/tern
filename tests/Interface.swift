@@ -39,6 +39,17 @@
         library.keepHistory = false
         precondition(defaults.data(forKey: "history") == nil)
         library.record("Scroll down", outcome: "Previewed", workflow: false)
+        library.heardName = "The Paper Plane"
+        library.intendedName = "Telegram"
+        library.saveCorrection()
+        precondition(AppNames.load(defaults)["paper plane"] == "Telegram")
+        library.aliases["paper plane"] = nil
+        precondition(AppNames.load(defaults).isEmpty)
+        library.keepHistory = true
+        library.record("Open UnknownApp", outcome: "Failed", workflow: false, failure: "Couldn’t find UnknownApp")
+        precondition(library.history.first?.failure != nil)
+        precondition(CommandLibrary(defaults: defaults).history.first?.failure == nil)
+        library.keepHistory = false
         try render(view, "History", 660, 400)
         library.addWorkflow(steps: task)
         library.workflows[0].name = "Calculate"

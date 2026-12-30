@@ -118,6 +118,33 @@ priv fn boundary(s: str, sep: str) -> u64 {
     s.len()
 }
 
+priv fn app_name(target: str) -> str {
+    let name = target.trim()
+    if quoted(name) { return unquote(name) }
+    for p in ["the ", "my "] {
+        if lower(name).starts_with(p) {
+            name = name[p.len()..name.len()].trim()
+            break
+        }
+    }
+    for suffix in [", please", " please"] {
+        if lower(name).ends_with(suffix) {
+            name = name[0..name.len()-suffix.len()].trim()
+            break
+        }
+    }
+    if quoted(name) { return unquote(name) }
+    match lower(name) {
+        "text edit" => "TextEdit",
+        "quick time" => "QuickTime Player",
+        "whats app" => "WhatsApp",
+        "what's app" => "WhatsApp",
+        "what’s app" => "WhatsApp",
+        "tele gram" => "Telegram",
+        _ => name,
+    }
+}
+
 priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     let t = raw.trim()
     let s = lower(t)
@@ -154,11 +181,11 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     if s == "scroll right" { return "scroll $x $y 360 0" }
     for p in ["open ", "switch to ", "launch ", "go to "] {
         if s.starts_with(p) {
-            let name = t[p.len()..s.len()].trim()
-            if lower(name) == "text edit" { return "open \"TextEdit\"" }
-            if lower(name) == "quick time" { return "open \"QuickTime Player\"" }
-            if name.starts_with("\"") { return "open $name" }
-            if s.contains(" and ") || s.contains(" for ") || s.contains(" in ") || s.contains(" the ") { return "" }
+            let target = t[p.len()..s.len()].trim()
+            let name = app_name(target)
+            let n = lower(name)
+            if name.is_empty() { return "" }
+            if !quoted(target) && (n.contains(" and ") || n.contains(" for ") || n.contains(" in ") || n.contains(" the ")) { return "" }
             return "open ${std.json.encode(name)}"
         }
     }
@@ -204,11 +231,12 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
 
 priv fn plan(text: str, x: i32, y: i32) -> str {
     let t = text.trim()
-    for prefix in ["okay, ", "please ", "can you ", "could you ", "please "] {
-        if lower(t).starts_with(prefix) { t = t[prefix.len()..t.len()].trim() }
-    }
     let lines = Vec.new<str>()
     while !t.is_empty() {
+        // Strip conversational prefixes per step, before testing for dictation.
+        for prefix in ["hello, ", "hey, ", "hi, ", "okay, ", "please ", "can you ", "could you ", "would you ", "please "] {
+            if lower(t).starts_with(prefix) { t = t[prefix.len()..t.len()].trim() }
+        }
         let folded = lower(t)
         let end = t.len()
         let next = end
@@ -314,4 +342,14 @@ test "session controls preserve workflow names and literal text" {
     assert session("Type stop listening") == ""
     assert session("Type run workflow Photos") == ""
     assert session("Run workflow") == ""
+}
+
+test "spoken launch requests and literal names" {
+    assert plan("Hello, can you please open my Calculator?",0,0) == "open \"Calculator\""
+    assert plan("Open the Notes app, please.",0,0) == "open \"Notes app\""
+    assert plan("Open the What's App.",0,0) == "open \"WhatsApp\""
+    assert plan("Open Tele Gram and then please press Command N.",0,0) == "open \"Telegram\"\npress cmd+n"
+    assert plan("Open \"The Unarchiver\"",0,0) == "open \"The Unarchiver\""
+    assert plan("Open the Calculator then please type Open my Whats App",0,0) == "open \"Calculator\"\ntype \"Open my Whats App\""
+    assert plan("Open the Calendar and explain the day",0,0) == ""
 }

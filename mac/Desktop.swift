@@ -181,7 +181,9 @@ final class Desktop {
         return screen.text + lastRead
     }
 
-    func parse(_ line: String) throws -> Command {
+    var aliases = AppNames.load()
+
+    func parse(_ line: String, correctNames: Bool = true) throws -> Command {
         if line.hasPrefix("type "), let data = String(line.dropFirst(5)).data(using: .utf8),
            let value = try? JSONDecoder().decode(String.self, from: data), !value.isEmpty {
             return .type(text: value)
@@ -191,6 +193,8 @@ final class Desktop {
         }
         switch parsed.result {
         case .rejected(let why): throw Problem(why)
+        case .command(.open(let name)) where correctNames:
+            return .open(target: AppNames.resolve(name, aliases: aliases))
         case .command(let c): return c
         }
     }
@@ -270,9 +274,25 @@ final class Desktop {
         if let e = entry {
             return try check(executor.executeElement(cmd, node: e.ref, expected: e.snapshot, mapping: map))
         }
-        let result = executor.execute(cmd, mapping: map)
-        let via = try check(result)
-        if case .open = cmd, mode == .drive, let app = result.observed["opened_app"],
+        var result = executor.execute(cmd, mapping: map)
+        guard case .open(let target) = cmd else { return try check(result) }
+
+        // Retry only a missing app. A timed-out launch may still complete.
+        // Go through the executor again so preview and target checks still apply.
+        var destination = target
+        if !result.ok && result.error == "open_not_found" {
+            switch target.lowercased() {
+            case "telegram", "telegram app", "telegram desktop":
+                try Task.checkCancellation()
+                destination = "Telegram Web"
+                result = executor.execute(.open(target: "https://web.telegram.org/"), mapping: map)
+            default:
+                throw Problem("Couldn’t find “\(target)”. Check the name or add an app correction in Settings.")
+            }
+        }
+        _ = try check(result)
+        if mode == .dryRun { return "Would open \(destination)" }
+        if mode == .drive, let app = result.observed["opened_app"],
            Apps.frontmost?.localizedName != app {
             guard let opened = Apps.find(app), opened.activate() else { throw Problem("Could not bring \(app) forward") }
             let deadline = ContinuousClock.now + .seconds(3)
@@ -281,7 +301,7 @@ final class Desktop {
                 try await Task.sleep(for: .milliseconds(40))
             }
         }
-        return via
+        return "Opened \(destination)"
     }
 
     func check(_ result: ExecOutcome) throws -> String {

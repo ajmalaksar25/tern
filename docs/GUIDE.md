@@ -24,6 +24,14 @@ Live mode can interpret nearby speech as a command. Use **Preview actions** to i
 
 Choose **Show last result** for details. Use **Again** to repeat the last successful request.
 
+## Fix a misheard app
+
+Choose **History → Edit** to correct a failed command and retry. The failure reason stays visible for this session.
+
+For repeat errors, use **Settings → App name corrections**. Enter just the name Tern heard and the intended app. Save to add or replace a correction. Corrections stay on this Mac and apply to app launches. Dictation and raw command lines stay literal.
+
+Tern tries the installed Telegram app first. If it cannot find it, “Open Telegram” opens [Telegram Web](https://web.telegram.org/) in a browser. The web version needs internet access and may require sign-in. Preview shows the destination without opening it.
+
 ## Workflows
 
 Choose **History → … → Save as Workflow**, or **Workflows → +**. Give it a unique name and enter one command per line. Click **Run** or say “Run workflow” followed by its name.

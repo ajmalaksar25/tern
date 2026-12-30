@@ -11,11 +11,11 @@ private struct Decision {
     let argument: String
 
     static func schema(guide: Bool, ids: [Int]) throws -> GenerationSchema {
-        let choices = guide ? ["point", "circle", "done"] : ["open","click","focus","type","press","scroll","point","circle","done"]
+        let choices = guide ? ["point", "circle", "done"] : ["open","folder","click","focus","type","press","scroll","point","circle","done"]
         return try GenerationSchema(root: DynamicGenerationSchema(name: "NextAction", properties: [
             .init(name: "action", schema: .init(name: "Operation", anyOf: choices)),
             .init(name: "id", description: "Numeric ID after # for click, focus, point or circle, otherwise 0.", schema: .init(name: "Control", anyOf: ["0"] + ids.sorted().map(String.init))),
-            .init(name: "argument", description: "App name to open, literal text to type, keys like cmd+n, up or down for scroll, answer if done. Otherwise empty.", schema: .init(type: String.self))
+            .init(name: "argument", description: "App name for open, a path relative to home for folder, literal text to type, keys like cmd+n, up or down for scroll, answer if done. Otherwise empty.", schema: .init(type: String.self))
         ]), dependencies: [])
     }
 
@@ -33,6 +33,7 @@ private struct Decision {
         case "click", "focus", "point", "circle":
             guard desk.screen.entries[id] != nil else { throw Problem("Planner named a missing control #\(id)") }
             return "\(action) #\(id)"
+        case "folder": return "@folder " + quoted
         case "press": return "press \(argument)"
         case "scroll": return try Blood.plan("scroll " + argument, desk.pointer.x, desk.pointer.y)
         default: return "\(action) \(quoted)"
@@ -139,7 +140,8 @@ final class Agent {
             guard !directOnly else { throw Problem("No direct match. Choose Automatic in Settings to use the local planner.") }
             return try await reason(goal)
         }
-        let steps = lines.components(separatedBy: "\n")
+        let parsed = lines.components(separatedBy: "\n")
+        let steps = raw ? parsed : try desk.folders.steps(parsed)
         var result = ""
         for step in steps {
             try Task.checkCancellation()

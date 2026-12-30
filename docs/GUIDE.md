@@ -24,6 +24,10 @@ Live mode can interpret nearby speech as a command. Use **Preview actions** to i
 
 Choose **Show last result** for details. Use **Again** to repeat the last successful request.
 
+## Finder
+
+Try “Open my files and go to Documents, then go to the Annual Reports folder”, or “Open the Annual Reports folder in Documents.” Tern checks each level and opens the final folder once. Spoken spaces can match underscores and hyphens. If two names match, type the exact spelling.
+
 ## Fix a misheard app
 
 Choose **History → Edit** to correct a failed command and retry. The failure reason stays visible for this session.

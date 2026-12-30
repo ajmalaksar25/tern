@@ -182,8 +182,13 @@ final class Desktop {
     }
 
     var aliases = AppNames.load()
+    var folders = Folders()
 
     func parse(_ line: String, correctNames: Bool = true) throws -> Command {
+        if correctNames && line.hasPrefix("@folder ") {
+            let path = try JSONDecoder().decode(String.self, from: Data(line.dropFirst(8).utf8))
+            return .open(target: try folders.resolve(path).path)
+        }
         if line.hasPrefix("type "), let data = String(line.dropFirst(5)).data(using: .utf8),
            let value = try? JSONDecoder().decode(String.self, from: data), !value.isEmpty {
             return .type(text: value)

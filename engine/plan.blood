@@ -179,12 +179,32 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     if s == "scroll up" { return "scroll $x $y 0 -360" }
     if s == "scroll left" { return "scroll $x $y -360 0" }
     if s == "scroll right" { return "scroll $x $y 360 0" }
-    for p in ["open ", "switch to ", "launch ", "go to "] {
+    for p in ["open ", "switch to ", "launch ", "go to ", "navigate to ", "use go to folder to open "] {
         if s.starts_with(p) {
             let target = t[p.len()..s.len()].trim()
             let name = app_name(target)
             let n = lower(name)
             if name.is_empty() { return "" }
+            if !quoted(target) && p != "launch " && p != "switch to " {
+                if n == "files" || (n == "finder" && (rest.starts_with("go to ") || rest.starts_with("navigate to "))) {
+                    return "@folder \"~\""
+                }
+                let inside = " folder in "
+                let i = boundary(n, inside)
+                if i < n.len() {
+                    let parent = app_name(name[i+inside.len()..name.len()])
+                    let child = name[0..i].trim()
+                    if !child.is_empty() && !parent.is_empty() {
+                        return "@folder ${std.json.encode(parent)}\n@folder ${std.json.encode(child)}"
+                    }
+                }
+                if n.ends_with(" folder") || n.starts_with("~/") || p == "use go to folder to open " {
+                    return "@folder ${std.json.encode(name)}"
+                }
+                if p == "go to " || p == "navigate to " {
+                    return "@navigate ${std.json.encode(name)}"
+                }
+            }
             if !quoted(target) && (n.contains(" and ") || n.contains(" for ") || n.contains(" in ") || n.contains(" the ")) { return "" }
             return "open ${std.json.encode(name)}"
         }
@@ -352,4 +372,13 @@ test "spoken launch requests and literal names" {
     assert plan("Open \"The Unarchiver\"",0,0) == "open \"The Unarchiver\""
     assert plan("Open the Calculator then please type Open my Whats App",0,0) == "open \"Calculator\"\ntype \"Open my Whats App\""
     assert plan("Open the Calendar and explain the day",0,0) == ""
+}
+
+test "Finder navigation retains the parent and preserves dictation" {
+    assert plan("Can you open my files and go to Documents and go to the Annual Reports folder?",0,0) == "@folder \"~\"\n@navigate \"Documents\"\n@folder \"Annual Reports folder\""
+    assert plan("Open the Annual Reports folder in my Documents",0,0) == "@folder \"Documents\"\n@folder \"Annual Reports\""
+    assert plan("Open my Projects folder",0,0) == "@folder \"Projects folder\""
+    assert plan("Use Go to Folder to open ~/Projects/web",0,0) == "@folder \"~/Projects/web\""
+    assert plan("Type open my files and go to Documents",0,0) == "type \"open my files and go to Documents\""
+    assert plan("Open Files app",0,0) == "open \"Files app\""
 }

@@ -9,7 +9,7 @@ import ScreenCaptureKit
         try await Task.sleep(for: .milliseconds(650))
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         let ids = (CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? [])
-            .filter { $0[kCGWindowOwnerPID as String] as? Int32 == pid && $0[kCGWindowLayer as String] as? Int == 0 }
+            .filter { $0[kCGWindowOwnerPID as String] as? Int32 == pid && $0[kCGWindowLayer as String] as? Int == Int(NSWindow.Level.floating.rawValue) }
             .compactMap { $0[kCGWindowNumber as String] as? UInt32 }
         guard let win = content.windows.first(where: { ids.contains($0.windowID) }),
               let display = content.displays.first(where: { $0.frame.contains(win.frame) }) else { throw Problem("Fixture unavailable. IDs \(ids), matching frames \(content.windows.filter { ids.contains($0.windowID) }.map(\.frame)), displays \(content.displays.map(\.frame))") }

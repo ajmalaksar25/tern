@@ -160,7 +160,29 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     while s.ends_with(".") || s.ends_with("!") || s.ends_with("?") || s.ends_with(",") {
         s = s[0..s.len()-1].clone()
     }
-    if s == "open a new tab" || s == "open new tab" { return "press cmd+t" }
+    if s.contains("tab") || s.contains(".") || s.contains(" dot ") {
+        let op = web(t[0..s.len()])
+        if !op.is_empty() { return op }
+    }
+    if s.contains("board") || s.contains("card ") || s.starts_with("connect ") || s.starts_with("rename it to ") {
+        let op = board(t[0..s.len()])
+        if !op.is_empty() { return op }
+    }
+    if s.starts_with("switch to the existing ") && s.ends_with(" window") && s.len() > 30 {
+        let app = t[23..s.len()-7].trim()
+        if !app.is_empty() { return operation("web", "window", app, "") }
+    }
+    if s.starts_with("show me how ") || s.starts_with("teach me ") || s.starts_with("walk me through ") { return "" }
+    for p in ["underline ", "draw an arrow to ", "arrow to ", "draw a box around ", "box around ", "draw an oval around ", "add a label to "] {
+        if s.starts_with(p) {
+            let label = t[p.len()..s.len()].trim()
+            if lower(label).starts_with("the ") { label = label[4..label.len()].trim() }
+            if label.is_empty() { return "" }
+            let op = if p.contains("arrow") { "arrow" } else if p.contains("box") { "box" }
+                else if p.contains("oval") { "ellipse" } else if p.contains("label") { "label" } else { "underline" }
+            return "@name $op ${std.json.encode(label)}"
+        }
+    }
     if s == "open a new window" { return "press cmd+n" }
     if s == "switch to the next tab" { return "press ctrl+tab" }
     if s == "switch to the previous tab" { return "press ctrl+shift+tab" }
@@ -170,6 +192,7 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     if s == "double click" || s == "double-click" || s == "double click here" { return "double $x $y" }
     if s == "right click" || s == "right-click" || s == "right click here" { return "click $x $y right" }
     if s == "stop" || s == "cancel" { return "@stop" }
+    if s == "continue" || s == "resume" || s == "keep going" { return "@continue" }
     if s == "again" || s == "do that again" { return "@again" }
     if s == "read screen" || s == "read the screen" || s == "list controls" { return "@read" }
     if s == "clear drawings" { return "clear" }
@@ -179,6 +202,15 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     if s == "scroll up" { return "scroll $x $y 0 -360" }
     if s == "scroll left" { return "scroll $x $y -360 0" }
     if s == "scroll right" { return "scroll $x $y 360 0" }
+    for p in ["pick the ", "click the ", "choose the ", "select the ", "open the "] {
+        if s.starts_with(p) && s.ends_with(" one") && s.len() > p.len()+4 {
+            let n = s[p.len()..s.len()-4].trim()
+            let index: i32 = match n {
+                "first" => 1, "second" => 2, "third" => 3, "fourth" => 4, "fifth" => 5, _ => 0,
+            }
+            if index > 0 { return "@ordinal $index" }
+        }
+    }
     for p in ["open ", "switch to ", "launch ", "go to ", "navigate to ", "use go to folder to open "] {
         if s.starts_with(p) {
             let target = t[p.len()..s.len()].trim()
@@ -240,7 +272,10 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
                 return "$op $label"
             }
             if lower(label).starts_with("the ") { label = label[4..label.len()].trim() }
-            if lower(label).ends_with(" button") { label = label[0..label.len()-7].trim() }
+            if (op == "click" || op == "focus" || op == "right" || op == "double") && lower(label).ends_with(" button") { label = label[0..label.len()-7].trim() }
+            for ref in ["that one","this one","this","that","it","the same one"] {
+                if lower(label) == ref { return if ref.starts_with("this") { "@current $op" } else { "@reference $op" } }
+            }
             if label.starts_with("\"") && label.ends_with("\"") && label.len() >= 2 { label = label[1..label.len()-1].clone() }
             return "@name $op ${std.json.encode(label)}"
         }
@@ -254,7 +289,7 @@ priv fn plan(text: str, x: i32, y: i32) -> str {
     let lines = Vec.new<str>()
     while !t.is_empty() {
         // Strip conversational prefixes per step, before testing for dictation.
-        for prefix in ["hello, ", "hey, ", "hi, ", "okay, ", "please ", "can you ", "could you ", "would you ", "please "] {
+        for prefix in ["alright, ", "do me a favor then. ", "hello, ", "hey, ", "hi, ", "okay, ", "please ", "can you ", "could you ", "would you ", "please "] {
             if lower(t).starts_with(prefix) { t = t[prefix.len()..t.len()].trim() }
         }
         let folded = lower(t)

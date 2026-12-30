@@ -23,6 +23,9 @@
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let library = CommandLibrary(defaults: defaults)
+        precondition(library.learn("When I say one set, I mean WhatsApp.") != nil)
+        precondition(CommandLibrary(defaults: defaults).vocabulary.apply("Open one set") == "Open WhatsApp")
+        precondition(library.learn("Type when I say X I mean Y") == nil)
         let view = LibraryView(library: library)
         try render(view, "Empty", 760, 500)
         var mode: InputMode?
@@ -63,8 +66,15 @@
         library.shortcutIndex = 1
         precondition(CommandLibrary(defaults: defaults).modifiers == "⌘⌥")
         try render(view, "Settings", 760, 500)
+        try testVocabulary()
+        library.section = "Dictionary"
+        library.phrase = "sky right"
+        library.spelling = "SkyWrite"
+        library.saveWord()
+        precondition(CommandLibrary(defaults: defaults).vocabulary.apply("Launch sky right") == "Launch SkyWrite")
+        try render(view, "Dictionary", 660, 400)
         let hud = VoiceHUD()
-        try render(VoiceStrip(hud: hud), "Idle", 128, 38)
+        try render(VoiceStrip(hud: hud), "Idle", Int(TernDesign.idleStrip.width), 38)
         hud.phase = .listening
         hud.live = true
         hud.title = "Open Calculator, then press Command N"

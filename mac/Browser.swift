@@ -1,0 +1,316 @@
+import AppKit
+import FreefallClient
+import FreefallCore
+
+struct OperationLine {
+    let kind: String
+    let action: String
+    let first: String
+    let second: String
+
+    init(website: URL) {
+        kind = "@web"
+        action = "visit"
+        first = ""
+        second = website.absoluteString
+    }
+
+    init?(_ line: String) throws {
+        guard line.hasPrefix("@web ") || line.hasPrefix("@board ") else { return nil }
+        let parts = line.split(separator: " ", maxSplits: 2)
+        guard parts.count == 3,
+              let fields = try? JSONDecoder().decode([String].self, from: Data(parts[2].utf8)),
+              fields.count == 2 else { throw Problem("Incomplete action") }
+        kind = String(parts[0])
+        action = String(parts[1])
+        first = fields[0]
+        second = fields[1]
+    }
+}
+
+enum Web {
+    static let sample = URL(string: "https://example.org")!
+
+    // Same suffix data as Freefall's open_links. Leave local paths, bundle
+    // identifiers and common file-like endings to the native resolver.
+    static func link(_ raw: String) -> URL? {
+        let explicit = raw.lowercased().hasPrefix("https://") || raw.lowercased().hasPrefix("http://")
+        guard explicit || raw.contains("."),
+              let url = try? OpenTarget.linkURL(explicit ? raw : "https://" + raw),
+              let host = url.host?.lowercased() else { return nil }
+        if explicit { return url }
+        let parts = host.components(separatedBy: ".")
+        guard parts.count > 1, let suffix = parts.last, webSuffixes.contains(suffix),
+              !["app","exe","txt","md","pdf","docx","xlsx"].contains(suffix),
+              !(parts.count > 2 && ["com","org","net","io"].contains(parts[0])),
+              !["zoom.us","draw.io","battle.net"].contains(host),
+              !(parts.count == 2 && "am bz cc java mk ml mm mov pl pm ps py rs sc sh so tf zip".split(separator:" ").contains(Substring(suffix))),
+              host.range(of: #"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]+$"#, options: .regularExpression) != nil else { return nil }
+        return url
+    }
+
+    static func browser(_ name: String, among names: [String]) throws -> String {
+        let q = Array(name.utf8), rows = Array(names.joined(separator: "\n").utf8)
+        let match = try Blood.read { slip_browser(q,q.count,rows,rows.count,$0,$1) }
+        guard !match.isEmpty, match != "?" else { throw Problem("Which browser did you mean by “\(name)”?") }
+        return match
+    }
+
+    static func matches(_ actual: URL, _ expected: URL) -> Bool {
+        guard let a = URLComponents(url: actual, resolvingAgainstBaseURL: false),
+              let b = URLComponents(url: expected, resolvingAgainstBaseURL: false) else { return false }
+        return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased()
+            && a.port == b.port && a.user == b.user && a.password == b.password
+            && (a.percentEncodedPath.isEmpty ? "/" : a.percentEncodedPath) == (b.percentEncodedPath.isEmpty ? "/" : b.percentEncodedPath)
+            && a.percentEncodedQuery == b.percentEncodedQuery && a.percentEncodedFragment == b.percentEncodedFragment
+    }
+
+    static func isAddress(role: String, chrome: Bool?, title: String, identifier: String) -> Bool {
+        guard chrome == true, ["AXTextField","AXComboBox","AXSearchField"].contains(role) else { return false }
+        return ["web_browser_address_and_search_field","urlbar-input","addressfield"].contains(identifier.lowercased())
+            || ["address and search bar","search or enter address","smart search field","address bar","search or enter website name","search or enter web address","search or enter url"].contains(title.lowercased())
+    }
+}
+
+struct WebIntent {
+    var browser: String
+    var url: URL?
+    var originalTab: AXNode?
+    var created = false
+    var submitted = false
+    var window: AXNode?
+    var tab: AXNode?
+    var oldTitle: String?
+}
+
+// Keep the target pinned through the whole address-bar transaction, even
+// between a successful write and Return. A native Find field isn't a URL bar.
+struct AddressBar {
+    let targeted: () -> Bool
+    let read: () -> String?
+    let send: (Command) async throws -> Void
+
+    func visit(_ url: URL) async throws {
+        func check() throws {
+            try Task.checkCancellation()
+            guard targeted() else { throw Problem("The browser lost focus. Stopped navigation.") }
+        }
+        try check()
+        try await send(.press(keys: ["cmd","l"]))
+        let deadline = ContinuousClock.now + .seconds(1)
+        while read() == nil && ContinuousClock.now < deadline {
+            try check()
+            try await Task.sleep(for: .milliseconds(35))
+        }
+        try check()
+        guard read() != nil else { throw Problem("Couldn’t identify the address bar. No text entered.") }
+        try await send(.type(text: url.absoluteString))
+        try check()
+        guard read() == url.absoluteString else { throw Problem("Address not confirmed. Return wasn’t sent.") }
+        try check()
+        try await send(.press(keys: ["return"]))
+    }
+}
+
+extension Desktop {
+    func browserTarget(_ requested: String) throws -> URL {
+        let handlers = NSWorkspace.shared.urlsForApplications(toOpen: Web.sample)
+        if !requested.isEmpty {
+            let resolved = AppNames.resolve(requested, aliases: aliases)
+            let names = handlers.map { $0.deletingPathExtension().lastPathComponent }
+            let name = try Web.browser(resolved, among: names)
+            guard let index = names.firstIndex(of: name) else { throw Problem("Browser unavailable.") }
+            return handlers[index]
+        }
+        if executor.targetApp != nil {
+            guard let target = executor.targetBrowser() else { throw Problem("The target app isn’t a browser.") }
+            return target
+        }
+        for candidate in [executor.openedApp, executor.frontApp(), executor.defaultHandler(Web.sample)] {
+            if let candidate, executor.isBrowser(candidate, Web.sample) { return candidate }
+        }
+        throw Problem("Which browser should I use?")
+    }
+}
+
+private struct BrowserWindow {
+    let app: NSRunningApplication
+    var root: AXNode { AXNode.application(pid: app.processIdentifier) }
+    var window: AXNode? {
+        if let value = root.attr(kAXFocusedWindowAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() {
+            return AXNode(value as! AXUIElement)
+        }
+        return root.windows.first
+    }
+    var address: AXNode? {
+        guard let field = root.focused, !field.isSecure,
+              let focus = AXSearch.focus(of: app),
+              Web.isAddress(role: focus.role, chrome: focus.chrome, title: focus.title, identifier: field.identifier),
+              let still = root.focused, CFEqual(field.element, still.element) else { return nil }
+        return field
+    }
+    var document: String? {
+        let value = window?.attr(kAXDocumentAttribute)
+        return (value as? URL)?.absoluteString ?? value as? String
+    }
+    // Walk the browser chrome, never the page's own tab-like controls.
+    var selected: AXNode? {
+        guard let window else { return nil }
+        var todo = [window]
+        while let node = todo.popLast() {
+            let role = node.role
+            if role == "AXWebArea" || role == "AXScrollArea" { continue }
+            if role == "AXTabGroup" || node.subrole == "AXTabBar" {
+                let tabs = node.attr("AXTabs") as? [AXUIElement]
+                if let tab = (tabs?.map(AXNode.init) ?? node.children).first(where: {
+                    ($0.attr(kAXSelectedAttribute) as? Bool) == true || $0.value == "1"
+                }) { return tab }
+            }
+            todo.append(contentsOf: node.children.reversed())
+        }
+        return nil
+    }
+}
+
+extension Agent {
+    func navigate(_ op: OperationLine) async throws -> String {
+        let executor = desk.executor
+        guard desk.mode != .guide else { throw Problem("Guide only points and explains") }
+        let correction = op.action == "correct"
+        var intent: WebIntent
+        let manual = op.action == "manual"
+        let retry = op.action == "resume"
+        if correction || manual || retry {
+            guard let previous = memory.web else { throw Problem("Which browser and address should I use?") }
+            intent = previous
+            if !retry {
+                intent.submitted = false
+                intent.tab = nil
+                if manual { intent.created = false; intent.window = nil }
+            }
+        } else {
+            let url = Web.link(op.second)
+            guard op.second.isEmpty || url != nil else { throw Problem("What’s the full website address?") }
+            let remembered = op.action == "new" && op.first.isEmpty ? memory.web?.browser : nil
+            intent = WebIntent(browser: remembered ?? op.first, url: url)
+        }
+        memory.web = intent
+        let target = try desk.browserTarget(intent.browser)
+        let name = target.deletingPathExtension().lastPathComponent
+        intent.browser = name
+        memory.web = intent
+        guard let bundle = Bundle(url: target)?.bundleIdentifier else { throw Problem("No browser identity") }
+        if let requested = executor.targetApp, ![name,bundle].contains(where: { $0.caseInsensitiveCompare(requested) == .orderedSame }),
+           Apps.find(requested)?.bundleIdentifier != bundle { throw Problem("Different browser requested for this target") }
+        if op.action == "window" {
+            if desk.mode == .dryRun { return "Would switch to an existing \(name) window" }
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first,
+                  let window = BrowserWindow(app: app).window else { throw Problem("No existing \(name) window.") }
+            try Task.checkCancellation()
+            guard app.activate(), window.perform(kAXRaiseAction) else { throw Problem("Couldn’t raise \(name).") }
+            try await Task.sleep(for: .milliseconds(120))
+            guard app.isActive, let current = BrowserWindow(app: app).window, CFEqual(current.element, window.element) else {
+                throw Problem("Couldn’t verify the active window.")
+            }
+            return "Switched to \(name)"
+        }
+        let description = "\(name) · \(op.action == "new" ? "New tab" : op.action == "visit" ? "Open" : "Existing tab") \(intent.url?.absoluteString ?? "")"
+        if desk.mode == .dryRun { return "Would use \(description)" }
+        let new = op.action == "new"
+        if op.action == "visit", let url = intent.url {
+            executor.openedApp = target
+            _ = try await desk.perform(.open(target: url.absoluteString))
+            checkpoint(submitted: true)
+        } else {
+            guard AXPermission.trusted else { throw Problem(Desktop.permissionMessage) }
+            if !new && NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty {
+                throw Problem("No existing \(name) window. Ask for a new tab.")
+            }
+            if executor.elementApp().flatMap({ NSRunningApplication(processIdentifier: $0) })?.bundleIdentifier != bundle {
+                _ = try await desk.perform(.open(target: name))
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        func active() -> NSRunningApplication? {
+            guard let pid = executor.elementApp(), let app = NSRunningApplication(processIdentifier: pid),
+                  app.bundleIdentifier == bundle else { return nil }
+            return app
+        }
+        while active() == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        guard let app = active() else { throw Problem("Couldn’t confirm \(name) as the target.") }
+        let page = BrowserWindow(app: app)
+        guard let window = page.window else { throw Problem("No visible browser window.") }
+        if let saved = intent.window, !CFEqual(saved.element, window.element) {
+            throw Problem("The browser window changed. Select it and say “use this tab”.")
+        }
+        memory.web?.window = window
+        let sameWindow = {
+            active()?.processIdentifier == app.processIdentifier && !app.isTerminated &&
+            page.window.map { CFEqual($0.element, window.element) } == true
+        }
+        if new {
+            memory.web?.originalTab = page.selected
+            memory.web?.oldTitle = page.window?.title
+            guard sameWindow() else { throw Problem("Browser changed before the new tab opened.") }
+            _ = try await desk.perform(.press(keys: ["cmd","t"]))
+            memory.web?.created = true
+            checkpoint(submitted: false)
+            try await Task.sleep(for: .milliseconds(150))
+            guard sameWindow() else { throw Problem("Browser changed after the new tab opened.") }
+        }
+        if new || (retry && intent.created && intent.tab == nil && !intent.submitted) {
+            let changed = memory.web?.originalTab.flatMap { old in page.selected.map { !CFEqual(old.element, $0.element) } }
+            if changed != true && (changed == false || memory.web?.oldTitle == page.window?.title) {
+                throw Problem("Sent New Tab but couldn’t confirm a different tab. Check \(name).")
+            }
+        } else if correction && intent.created {
+            guard let tab = intent.originalTab, tab.pid == app.processIdentifier, sameWindow() else {
+                throw Problem("I can’t identify the earlier tab. Select it and say “use this tab”.")
+            }
+            try Task.checkCancellation()
+            guard tab.perform(kAXPressAction) else { throw Problem("The previous tab is unavailable.") }
+            try await Task.sleep(for: .milliseconds(120))
+            guard let current = page.selected, CFEqual(tab.element, current.element) else { throw Problem("Select the previous tab in \(name).") }
+            memory.web?.created = false
+        }
+        let tab = intent.tab ?? page.selected
+        memory.web?.tab = tab
+        let targeted = {
+            guard sameWindow() else { return false }
+            if let tab { return page.selected.map { CFEqual($0.element, tab.element) } == true }
+            return true
+        }
+        guard targeted() else { throw Problem("The browser tab changed.") }
+        guard let url = intent.url else {
+            guard page.window != nil else { throw Problem("No visible browser window.") }
+            return description
+        }
+        if op.action != "visit" && !intent.submitted && page.document != url.absoluteString {
+            let bar = AddressBar(targeted: targeted, read: { page.address?.value }, send: { _ = try await self.desk.perform($0) })
+            try await bar.visit(url)
+            checkpoint(submitted: true)
+        }
+        let wait = ContinuousClock.now + .seconds(2)
+        repeat {
+            try Task.checkCancellation()
+            guard targeted() else { break }
+            if let document = page.document, let final = URL(string: document),
+               Web.matches(final, url) { return description }
+            try await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < wait
+        unverified = true
+        if memory.pending.count > 1 || !memory.workflowTail.isEmpty || memory.pending.isEmpty {
+            throw Problem("Page unverified in \(name). Check the destination before continuing.")
+        }
+        return "Sent to \(name) · page unverified"
+    }
+
+    // The pending head becomes a continuation. A retry must neither open a
+    // second tab nor resubmit an address after Return has already been posted.
+    func checkpoint(submitted: Bool) {
+        memory.web?.submitted = submitted
+        if !memory.pending.isEmpty { memory.pending[0] = Self.webContinuation }
+    }
+
+    static let webContinuation = #"@web resume ["",""]"#
+}

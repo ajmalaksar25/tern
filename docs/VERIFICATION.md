@@ -1,5 +1,17 @@
 # Verification
 
+## Tern 0.4
+
+After building, run the following on a Mac. The last test opens a temporary app. It needs Accessibility. Add `--capture` for isolated screenshots and `--planner` for a numbered lesson using Apple Intelligence.
+
+```sh
+bash tests/controller.sh
+bash tests/interruption.sh
+bash tests/outcomes.sh
+```
+
+The controller uses preview mode and injected final transcripts. The fixture checks actual drawing geometry, unchanged app state during guidance, and which result opened after each follow-up. Browser recovery uses previews and simulated input. Live websites, microphone accuracy and arbitrary desktop tasks remain unverified.
+
 ## Tern 0.3
 
 Measured on Apple silicon, macOS 27.3. See the [voice study](STUDY.md) for recognition and task completion.

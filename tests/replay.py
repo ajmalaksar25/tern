@@ -32,7 +32,8 @@ def wispr(proc, count, continuous, offset=0):
     db = pathlib.Path.home() / "Library/Application Support/Wispr Flow/flow.sqlite"
     conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
     seconds = runtime = clips = exact = errors = total = empty = drafts = skipped = 0
-    flushed = segments = 0
+    flushed = segments = changed = improved = worse = corrected_errors = 0
+    correction_time = 0.0
     rows = []
     query = """SELECT audio, asrText FROM History WHERE length(audio)>0
         AND length(asrText)>0 AND detectedLanguage='en' ORDER BY rowid DESC LIMIT -1 OFFSET ?"""
@@ -65,6 +66,14 @@ def wispr(proc, count, continuous, offset=0):
         exact += expected == actual
         edits = distance(expected, actual)
         rows.append((edits, len(expected), len(pcm)/32000, len(turns), expected == actual, result["elapsed"]))
+        if "corrected" in result:
+            corrected = result["corrected"][:len(turns)]
+            changed += corrected != turns
+            new_errors = distance(expected, words(" ".join(corrected))) if corrected != turns else edits
+            improved += new_errors < edits
+            worse += new_errors > edits
+            corrected_errors += new_errors
+            correction_time += result["correction_time"]
         errors += edits
         total += len(expected)
         if clips == count:
@@ -75,6 +84,10 @@ def wispr(proc, count, continuous, offset=0):
     print(f"{clips} clips, {seconds:.2f}s, {total} reference words, {errors} edits, "
           f"WER vs Wispr ASR {errors/total:.2%}, {exact} exact, {empty} empty, "
           f"{segments} segments, {flushed} flush-only, {drafts} with drafts, {runtime:.3f}s decode, RTF {runtime/seconds:.4f}, {skipped} skipped")
+
+    if correction_time:
+        print(f"Dictionary changed {changed} clips, {improved} improved, {worse} worse, "
+              f"{corrected_errors} edits after correction, {1000*correction_time/clips:.3f} ms/clip")
 
     # Cluster by clip so a word-heavy dictation is sampled as one unit.
     rng = random.Random(2601)
@@ -128,8 +141,13 @@ if __name__ == "__main__":
     parser.add_argument("--offset", type=int, default=0, help="skip newest matching database rows")
     parser.add_argument("--continuous", action="store_true")
     parser.add_argument("--accurate", action="store_true")
+    parser.add_argument("--dictionary", action="store_true", help="measure local Tern corrections on --wispr clips")
     args = parser.parse_args()
+    if args.dictionary and args.wispr is None:
+        parser.error("--dictionary requires --wispr")
     cmd = ["build/replay"]
+    if args.dictionary:
+        cmd.append("--dictionary")
     if args.continuous:
         cmd.append("--continuous")
     if args.accurate:

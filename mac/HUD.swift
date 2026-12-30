@@ -23,6 +23,7 @@ final class VoicePanel: NSPanel {
     var cancel: (() -> Void)?
     var details: (() -> Void)?
     var visibleAtRest = true
+    var statusChanged: ((Phase, Bool) -> Void)?
     @ObservationIgnored private var reset: Task<Void, Never>?
     @ObservationIgnored private var panel: VoicePanel?
     @ObservationIgnored private var cursor: VoicePanel?
@@ -36,9 +37,9 @@ final class VoicePanel: NSPanel {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
-        p.level = .statusBar
         p.hidesOnDeactivate = false
         p.isFloatingPanel = true
+        p.level = .statusBar
         return p
     }
 
@@ -48,6 +49,7 @@ final class VoicePanel: NSPanel {
         self.title = title
         self.detail = detail
         self.live = live
+        statusChanged?(phase, live)
         if phase == .idle && !visibleAtRest { panel?.orderOut(nil); return }
         if panel == nil {
             let p = floating()
@@ -62,7 +64,7 @@ final class VoicePanel: NSPanel {
         let h = phase == .idle ? TernDesign.idleStrip.height : TernDesign.stripHeight
         let rect = NSRect(x: floor(bounds.midX - w / 2), y: bounds.minY + 10, width: w, height: h)
         if panel.frame != rect { panel.setFrame(rect, display: true) }
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        panel.orderFrontRegardless()
         OwnWindows.setKind(panel.windowNumber, "voice controls")
         if phase == .result || phase == .failure {
             reset = Task { [weak self] in
@@ -139,10 +141,16 @@ struct VoiceStrip: View {
     var body: some View {
         HStack(spacing: 6) {
             if idle {
+                Button { hud.library?() } label: {
+                    HStack(spacing: 5) {
+                        Circle().fill(mint).frame(width: 6, height: 6)
+                        Text("Tern").font(.system(size: 13, weight: .semibold, design: .rounded))
+                    }.padding(.horizontal, 6).frame(height: 30).contentShape(.rect)
+                }.buttonStyle(.plain).accessibilityLabel("Open Tern").help("Tern is ready")
+                Divider().frame(height: 14).overlay(.white.opacity(0.14))
                 control("waveform", "Start live mode", hud.toggle).foregroundStyle(mint)
                 control("keyboard", "Type a command", hud.type)
-                Divider().frame(height: 14).overlay(.white.opacity(0.14))
-                control("square.grid.2x2", "Open Tern", hud.library)
+
             } else {
                 if hud.phase == .listening {
                     HStack(spacing: 2) {
@@ -156,16 +164,21 @@ struct VoiceStrip: View {
                     Image(systemName: hud.phase == .failure ? "exclamationmark.circle" : "checkmark.circle")
                         .font(.title2).foregroundStyle(hud.phase == .failure ? Color.orange : mint).frame(width: 32)
                 }
-                Text(hud.title)
-                    .font(.system(size: 14, weight: .medium))
-                    .minimumScaleFactor(0.86)
-                    .truncationMode(hud.phase == .listening ? .head : .tail)
-                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-                    .help(hud.detail.isEmpty ? (hud.live ? "Say “Stop listening” to finish" : "Release to run") : hud.detail)
-                    .onTapGesture { if hud.phase == .result || hud.phase == .failure { hud.details?() } }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(hud.title)
+                        .font(.system(size: 14, weight: .medium))
+                        .minimumScaleFactor(0.86)
+                        .truncationMode(hud.phase == .listening ? .head : .tail)
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                        .help(hud.detail.isEmpty ? (hud.live ? "Say “Stop listening” to finish" : "Release to run") : hud.detail)
+                        .onTapGesture { if hud.phase == .result || hud.phase == .failure { hud.details?() } }
+                    if (hud.phase == .working || hud.phase == .failure) && !hud.detail.isEmpty {
+                        Text(hud.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
                 if hud.live {
-                    Image(systemName: "mic.fill").foregroundStyle(mint)
+                    Label("Live", systemImage: "mic.fill").font(TernDesign.key).foregroundStyle(mint)
                         .accessibilityLabel("Live microphone")
                 }
                 control(active ? "stop.fill" : "xmark", active ? "Stop" : "Dismiss", hud.cancel)

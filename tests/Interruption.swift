@@ -30,9 +30,114 @@ import FreefallClient
         job.cancel()
         do { _ = try await job.value; fatalError("Completed cancelled job") } catch is CancellationError {}
         precondition(actions.isEmpty)
+        try await sessions()
+        try testBoard()
         try await launches()
         try await navigation()
         print("Event cancellation, drag cleanup, workflows, repeat and launches passed")
+    }
+
+    static func sessions() async throws {
+        precondition(!Decision.choices(guide: false, ids: [], board: false).contains("click"))
+        precondition(!Decision.choices(guide: true, ids: [1], board: true).contains("open"))
+        precondition(Decision.choices(guide: false, ids: [1], board: true).contains("connectCards"))
+        for name in ["Notes.app", "com.apple.Safari", "main.py", "invoice.zip", "not.a.tld", "~/Projects", "draw.io", "file:///tmp/x", "https://user@example.org"] {
+            precondition(Web.link(name) == nil, name)
+        }
+        let url = URL(string: "https://example.org/Case")!
+        precondition(Web.link("example.org/Case") == url)
+        precondition(Web.link("example.io")?.scheme == "https")
+        precondition(Web.isAddress(role: "AXTextField", chrome: true, title: "Address and search bar", identifier: ""))
+        precondition(!Web.isAddress(role: "AXTextField", chrome: false, title: "Address and search bar", identifier: ""))
+        precondition(!Web.isAddress(role: "AXTextField", chrome: true, title: "Find", identifier: ""))
+        for failure in ["none", "focus", "wrong value", "cancel"] {
+            var focused = true, typed = "", sent: [String] = []
+            let bar = AddressBar(targeted: { focused }, read: { typed }, send: { command in
+                switch command {
+                case .type(let value):
+                    sent.append(value)
+                    typed = failure == "wrong value" ? "wrong" : value
+                    if failure == "focus" { focused = false }
+                    if failure == "cancel" { withUnsafeCurrentTask { $0?.cancel() } }
+                case .press(let keys): sent.append(keys.joined(separator: "+"))
+                default: fatalError("Unexpected action")
+                }
+            })
+            let task = Task { try await bar.visit(url) }
+            do { try await task.value; precondition(failure == "none") }
+            catch { precondition(failure != "none") }
+            precondition(sent == ["cmd+l", url.absoluteString] + (failure == "none" ? ["return"] : []))
+        }
+        var events = [String]()
+        let agent = Agent(mode: .dryRun, target: nil) { events.append($0) }
+        agent.directOnly = true
+        agent.desk.executor.performOpen = { _,_ in fatalError("Preview launched something") }
+        agent.desk.aliases = ["orchard":"Safari"]
+        _ = try await agent.run("On Orchard can you open a new tab?")
+        let next = Agent(mode: .dryRun, target: nil) { events.append($0) }
+        next.memory = agent.memory
+        next.directOnly = true
+        _ = try await next.run("No, I meant on the existing tab.")
+        precondition(events.count == 2 && events[0].contains("Safari · New tab") && events[1].contains("Safari · Existing tab"))
+        let preview = try await next.run("Open a tab here called example.org")
+        precondition(preview.contains("https://example.org"))
+        let before = await Board.shared.summary
+        _ = try await next.run("Start a board called Release then add Research to the board")
+        let after = await Board.shared.summary
+        precondition(before == after)
+        events.removeAll()
+        do {
+            _ = try await agent.run("Scroll down then open AbsentFixture then press Command N")
+            fatalError("Preview missed a missing app")
+        } catch is Problem {}
+        precondition(agent.memory.performed.count == 1 && agent.memory.pending.count == 2)
+        agent.desk.executor.resolveOpen = { _ in .app(path:"/Applications/Test.app") }
+        _ = try await agent.run("continue")
+        precondition(events.count == 3 && agent.memory.pending.isEmpty && events.last!.contains("cmd+n"))
+        events.removeAll()
+        let a = Agent(mode: .dryRun, target: nil) { events.append($0) }
+        a.directOnly = true
+        a.desk.executor.performOpen = { _, _ in fatalError("Preview acted") }
+        _ = try await a.run("Open example.org/Case in Safari")
+        let manual = try await a.run("Use this tab")
+        precondition(manual.contains("Safari · Existing tab https://example.org/Case"))
+        _ = try await a.run("Scroll up")
+        do { _ = try await a.run("Use this tab"); fatalError("Stale browser") } catch is Problem {}
+        _ = try await a.run("Open a new tab")
+        precondition(a.memory.web != nil)
+        let window = try await a.run("Switch to the existing Safari window")
+        precondition(window.contains("existing Safari window"))
+        events.removeAll()
+        do {
+            _ = try await a.workflow("Scroll down\nOpen AbsentFixture\nPress Command F")
+            fatalError("Missing app accepted")
+        } catch is Problem {}
+        let b = Agent(mode: .dryRun, target: nil) { events.append($0) }
+        b.memory = a.memory
+        b.desk.executor.resolveOpen = { _ in .app(path:"/Applications/Test.app") }
+        _ = try await b.run("Continue")
+        precondition(events.count == 3 && events.first!.hasPrefix("scroll") && events.last!.contains("cmd+f"))
+        precondition(b.memory.workflowTail.isEmpty && b.memory.pending.isEmpty)
+        events.removeAll()
+        do {
+            _ = try await a.run("Open example.org in MissingAuditBrowser then press Command F")
+            fatalError("Unknown browser")
+        } catch is Problem {}
+        do { _ = try await a.run("Use this tab"); fatalError("Unknown browser") } catch is Problem {}
+        precondition(a.memory.pending.last == "press cmd+f" && events.isEmpty)
+        events.removeAll()
+        do {
+            _ = try await a.workflow("Unknown task for the planner\nPress Command F")
+            fatalError("Unknown task succeeded")
+        } catch is Problem {}
+        do { _ = try await a.run("Continue"); fatalError("Skipped failed step") } catch is Problem {}
+        precondition(events.isEmpty)
+        precondition(Web.matches(url, url))
+        for other in ["http://example.org/Case","https://example.org:9443/Case","https://example.org/case","https://example.org/Case?x=1"] {
+            precondition(!Web.matches(URL(string: other)!, url))
+        }
+        print("Tab correction, topic change, saved workflow recovery and exact destinations passed")
+        print("Browser focus, address verification, preview isolation, session correction and continuation passed")
     }
 
     static func navigation() async throws {

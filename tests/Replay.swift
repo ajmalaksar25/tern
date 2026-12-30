@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-// This executable links only speech recognition. No desktop, history or planner.
+// This executable links speech recognition and optional local corrections. No desktop, history or planner.
 struct Problem: Error {
     let message: String
     init(_ message: String) { self.message = message }
@@ -12,6 +12,8 @@ struct Problem: Error {
         let model = try SpeechModel(root: URL(fileURLWithPath: "models"))
         let accurate = CommandLine.arguments.contains("--accurate")
         let continuous = CommandLine.arguments.contains("--continuous")
+        let vocabulary = CommandLine.arguments.contains("--dictionary") ?
+            Vocabulary(Vocabulary.load(UserDefaults(suiteName: "local.slipstream.agent")!)) : nil
         let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
         let input = FileHandle.standardInput
         while let header = try input.read(upToCount: 4), header.count == 4 {
@@ -39,8 +41,13 @@ struct Problem: Error {
                     let text = try session.finish()
                     if !continuous { turns = [text] }
                 } catch let error as Problem where error.message == "No speech detected" {}
-                let result: [String: Any] = ["turns": turns, "emitted": emitted, "partials": drafts, "levels": levels,
+                var result: [String: Any] = ["turns": turns, "emitted": emitted, "partials": drafts, "levels": levels,
                                              "elapsed": CFAbsoluteTimeGetCurrent() - start]
+                if let vocabulary {
+                    let start = CFAbsoluteTimeGetCurrent()
+                    result["corrected"] = turns.map(vocabulary.apply)
+                    result["correction_time"] = CFAbsoluteTimeGetCurrent() - start
+                }
                 var line = try JSONSerialization.data(withJSONObject: result)
                 line.append(10)
                 FileHandle.standardOutput.write(line)

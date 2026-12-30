@@ -23,6 +23,7 @@ import SwiftUI
         var steps: String
     }
 
+    var activity = "Ready"
     var onRun: ((String, Bool) -> Void)?
     var onSettings: (() -> Void)?
     var onPermissions: (() -> Void)?
@@ -47,6 +48,55 @@ import SwiftUI
     fileprivate var aliases: [String: String] {
         didSet { defaults.set(aliases, forKey: AppNames.preference) }
     }
+    fileprivate var terms: [String: String] {
+        didSet {
+            defaults.set(terms, forKey: Vocabulary.preference)
+            vocabulary = Vocabulary(terms)
+        }
+    }
+    private(set) var vocabulary: Vocabulary
+    fileprivate var phrase = ""
+    fileprivate var spelling = ""
+    fileprivate var dictionaryQuery = ""
+    fileprivate var importing = false
+    fileprivate var importStatus = ""
+
+    func learn(_ request: String) -> String? {
+        let parts = request.trimmingCharacters(in: .punctuationCharacters)
+        let prefix = "when I say "
+        guard parts.lowercased().hasPrefix(prefix.lowercased()),
+              let split = parts.range(of: " I mean ", options: .caseInsensitive) else { return nil }
+        let key = Vocabulary.key(String(parts[..<split.lowerBound].dropFirst(prefix.count)).trimmingCharacters(in: .punctuationCharacters))
+        let value = parts[split.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty, !value.isEmpty else { return nil }
+        terms[key] = value
+        return "Remembered \(key) → \(value)"
+    }
+
+    fileprivate func saveWord() {
+        let value = spelling.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        let key = Vocabulary.key(phrase)
+        terms[key.isEmpty ? Vocabulary.key(value) : key] = value
+        phrase = ""
+        spelling = ""
+    }
+
+    fileprivate func importWords() {
+        importing = true
+        Task {
+            defer { importing = false }
+            do {
+                let incoming = try await Task.detached { try Vocabulary.wispr(Vocabulary.flowDatabase) }.value
+                let count = terms.count
+                terms = terms.merging(incoming) { saved, _ in saved }
+                importStatus = "Added \(terms.count - count) words. Kept your existing spellings."
+            } catch {
+                importStatus = "Couldn’t read Wispr Flow on this Mac. " + error.localizedDescription
+            }
+        }
+    }
+
     fileprivate var heardName = ""
     fileprivate var intendedName = ""
 
@@ -71,6 +121,9 @@ import SwiftUI
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         aliases = AppNames.load(defaults)
+        let words = Vocabulary.load(defaults)
+        terms = words
+        vocabulary = Vocabulary(words)
         shortcutIndex = min(max(defaults.integer(forKey: "shortcutIndex"), 0), 2)
         accurate = defaults.object(forKey: "accurate") as? Bool ?? true
         directOnly = defaults.bool(forKey: "directOnly")
@@ -83,7 +136,6 @@ import SwiftUI
     func show(_ section: String) {
         self.section = section
         if window == nil { window = makeWindow() }
-        installMenu()
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -171,7 +223,7 @@ import SwiftUI
     }
 
     /// A menu-bar app has no main menu, so text fields would lose copy, paste and undo.
-    private func installMenu() {
+    func installMenu() {
         guard NSApp.mainMenu == nil else { return }
         let main = NSMenu()
         let edit = NSMenu(title: "Edit")
@@ -210,6 +262,12 @@ private struct LibraryView: View {
             .padding(4)
             .background(Color.primary.opacity(0.045), in: Capsule())
             .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.accentInk).frame(width: 7, height: 7)
+                    Text("Tern · \(library.activity)").font(TernDesign.label)
+                }.padding(.leading, 20).accessibilityElement(children: .combine)
+            }
             .overlay(alignment: .trailing) {
                 Button { library.section = "Settings" } label: {
                     Image(systemName: "gearshape")
@@ -230,6 +288,7 @@ private struct LibraryView: View {
                 switch library.section {
                 case "Workflows": WorkflowsView(library: library)
                 case "Settings": SettingsView(library: library)
+                case "Dictionary": DictionaryView(library: library)
                 case "History": HistoryView(library: library)
                 default: HomeView(library: library)
                 }
@@ -296,6 +355,15 @@ private struct HomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !AXPermission.trusted && (library.mode == .drive || library.mode == .background) {
+                Button {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    Label("Enable Accessibility to control apps", systemImage: "hand.raised")
+                }.buttonStyle(.link)
+            }
             Spacer(minLength: 4)
             Text("Tern").font(TernDesign.display).tracking(-0.8)
             ZStack {
@@ -533,7 +601,9 @@ private struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: "Settings") {}
+            Header(title: "Settings") {
+                Button("Dictionary") { library.section = "Dictionary" }
+            }
             Form {
                 Section("Shortcuts") {
                     Picker("Modifier keys", selection: $library.shortcutIndex) {
@@ -595,6 +665,77 @@ private struct SettingsView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+        }
+    }
+}
+
+private struct DictionaryView: View {
+    @Bindable var library: CommandLibrary
+    private static let flowIcon: NSImage? = {
+        let workspace = NSWorkspace.shared
+        guard let app = workspace.urlForApplication(withBundleIdentifier: "com.electron.wispr-flow") else { return nil }
+        return workspace.icon(forFile: app.path)
+    }()
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Header(title: "Personal dictionary") {
+                Button("Settings") { library.section = "Settings" }
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Applies to speech only. Saved on this Mac.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button { library.importWords() } label: {
+                        HStack(spacing: 6) {
+                            if let icon = Self.flowIcon {
+                                Image(nsImage: icon).renderingMode(.original).resizable()
+                                    .frame(width: 21, height: 21).accessibilityHidden(true)
+                            }
+                            Text(library.importing ? "Importing…" : "Import Wispr Flow")
+                        }.padding(.vertical, 2)
+                    }
+                        .disabled(library.importing)
+                        .help("Copy personal words and corrections once. Excludes team entries, snippets and deleted words.")
+                }
+                if !library.importStatus.isEmpty { Text(library.importStatus).foregroundStyle(Color.accentInk) }
+                HStack {
+                    TextField("Heard as (optional)", text: $library.phrase)
+                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    TextField("Preferred spelling", text: $library.spelling).onSubmit { library.saveWord() }
+                    Button("Save") { library.saveWord() }
+                        .disabled(library.spelling.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Divider()
+                HStack {
+                    Text(library.terms.count == 1 ? "1 word" : "\(library.terms.count) words").font(TernDesign.label)
+                    Spacer()
+                    TextField("Find a word", text: $library.dictionaryQuery).frame(maxWidth: 220)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(library.terms.keys.sorted().filter {
+                            library.dictionaryQuery.isEmpty || $0.localizedCaseInsensitiveContains(library.dictionaryQuery)
+                            || (library.terms[$0] ?? "").localizedCaseInsensitiveContains(library.dictionaryQuery)
+                        }, id: \.self) { key in
+                            HStack {
+                                Text(key).foregroundStyle(.secondary)
+                                Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+                                Text(library.terms[key] ?? "").fontWeight(.medium)
+                                Spacer()
+                                Button("Edit", systemImage: "pencil") {
+                                    library.phrase = key
+                                    library.spelling = library.terms[key] ?? ""
+                                }.accessibilityLabel("Edit " + key)
+                                Button("Remove", systemImage: "minus.circle") { library.terms[key] = nil }
+                                    .accessibilityLabel("Remove " + key)
+                            }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(.vertical, 9)
+                            Divider()
+                        }
+                    }
+                }
+            }.textFieldStyle(.roundedBorder).padding(.horizontal, TernDesign.gutter)
         }
     }
 }

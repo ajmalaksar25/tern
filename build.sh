@@ -12,10 +12,15 @@ if [ ! -f "$app/Resources/Tern.icns" ] || [ tools/Icon.swift -nt "$app/Resources
   iconutil -c icns build/Tern.iconset -o "$app/Resources/Tern.icns"
 fi
 cp docs/brand/mark.svg "$app/Resources/"
+# Reuse Freefall’s pinned IANA suffix list without a Python runtime.
+awk '/^aaa / { listing=1; print "let webSuffixes = Set(\"\"\"" }
+     /^""".split/ { listing=0; print "\"\"\".split(whereSeparator: { $0.isWhitespace }).map(String.init))" }
+     listing' .deps/freefall/src/freefall/tlds.py > build/Suffixes.swift
+grep -q webSuffixes build/Suffixes.swift
 bash build-swift.sh
 nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -Osize -whole-module-optimization -parse-as-library \
   -I build -I .deps/asr/include -import-objc-header mac/Bridge.h \
-  mac/{Agent,AppNames,Folders,Desktop,Speech,Design,HUD,Library,App}.swift build/Freefall{Core,Client}.o build/libslip.a \
+  mac/{Agent,AppNames,Browser,Board,Vocabulary,Folders,Desktop,Speech,Design,HUD,Library,App}.swift build/Suffixes.swift build/Freefall{Core,Client}.o build/libslip.a \
   "$asr" -Xlinker -dead_strip -o "$app/MacOS/Tern"
 strip -x "$app/MacOS/Tern"
 cp mac/Info.plist "$app/"

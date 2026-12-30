@@ -1,0 +1,154 @@
+namespace slip
+
+// Use JSON strings so punctuation in a spoken name cannot introduce a step.
+priv fn operation(kind: str, action: str, subject: str, value: str) -> str {
+    "@$kind $action [${std.json.encode(subject)},${std.json.encode(value)}]"
+}
+
+priv fn web(raw: str) -> str {
+    let text = raw.trim()
+    let s = lower(text)
+    let browser = ""
+    if s == "use this tab" || s == "open the existing tab" || s == "use the current tab" {
+        return operation("web", "manual", "", "")
+    }
+    for p in ["no, ", "no ", "actually, ", "i meant ", "use ", "on "] {
+        if s.starts_with(p) && (s.contains("existing tab") || s.contains("current tab")) {
+            text = text[p.len()..text.len()].trim()
+            s = lower(text)
+        }
+    }
+    if s == "the existing tab" || s == "existing tab" || s == "the existing tab instead" || s == "the current tab instead" {
+        return operation("web", "correct", "", "")
+    }
+    if s.starts_with("on ") || s.starts_with("in ") {
+        for sep in [" can you ", " could you ", " please ", " open ", " go to "] {
+            let i = boundary(s, sep)
+            if i == s.len() { continue }
+            browser = text[3..i].trim()
+            if browser.ends_with(",") { browser = browser[0..browser.len()-1].trim() }
+            let start = if sep == " open " || sep == " go to " { i + 1 } else { i + sep.len() }
+            text = text[start..text.len()].trim()
+            s = lower(text)
+            break
+        }
+    }
+    let mode = "visit"
+    for suffix in [" in a new tab", " in the existing tab", " in the current tab", " in this tab", " here"] {
+        if s.ends_with(suffix) {
+            mode = if suffix == " in a new tab" { "new" } else { "current" }
+            text = text[0..text.len()-suffix.len()].trim()
+            s = lower(text)
+            break
+        }
+    }
+    let at = boundary(s, " in ")
+    if at < s.len() && browser.is_empty() && (s.contains("tab in ") || s.contains(".")) {
+        browser = text[at+4..text.len()].trim()
+        text = text[0..at].trim()
+        s = lower(text)
+    }
+    for p in ["open a new tab", "open new tab", "open a tab", "new tab"] {
+        if s == p && (!browser.is_empty() || mode != "visit" || p != "new tab") {
+            return operation("web", "new", browser, "")
+        }
+        if s.starts_with("$p ") {
+            let dest = text[p.len()..text.len()].trim()
+            for filler in ["here ", "called ", "for ", "to ", "with ", "at "] {
+                if lower(dest).starts_with(filler) { dest = dest[filler.len()..dest.len()].trim() }
+            }
+            return operation("web", "new", browser, dest)
+        }
+    }
+    for p in ["open ", "go to ", "visit ", "navigate to ", "check for my website, ", "check the website ", "check ", "show me "] {
+        if !s.starts_with(p) { continue }
+        let dest = text[p.len()..text.len()].trim()
+        if dest.contains(" dot ") { dest = dest.replace(" dot ", ".") }
+        if (dest.contains(".") && !dest.contains(" ") && !dest.starts_with("/") && !dest.starts_with("~")) || mode != "visit" {
+            if browser.is_empty() && mode == "visit" && (p == "open " || p == "go to " || p == "navigate to ") && !s.contains(" dot ") {
+                return ""
+            }
+            return operation("web", mode, browser, dest)
+        }
+    }
+    ""
+}
+
+priv fn board(text: str) -> str {
+    let s = lower(text)
+    if s == "start a board" || s == "create a board" { return operation("board", "start", "", "") }
+    if s == "show me the board" || s == "show the board" || s == "show board" || s == "open the board" { return operation("board", "show", "", "") }
+    if s == "undo board edit" || s == "undo that on the board" { return operation("board", "undo", "", "") }
+    for p in ["start a board called ", "start a board for ", "create a board called ", "add a card called ", "add to the board ", "remove card "] {
+        if s.starts_with(p) {
+            let op = if p.starts_with("add") { "add" } else if p.starts_with("remove") { "remove" } else { "start" }
+            return operation("board", op, text[p.len()..text.len()].trim(), "")
+        }
+    }
+    if s.starts_with("add ") && s.ends_with(" to the board") {
+        return operation("board", "add", text[4..text.len()-13].trim(), "")
+    }
+    if s.starts_with("rename it to ") {
+        return operation("board", "renameLast", "", text[13..text.len()].trim())
+    }
+    for p in ["connect ", "rename card "] {
+        if s.starts_with(p) {
+            let i = boundary(s, " to ")
+            if i > p.len() && i < s.len() {
+                let op = if p == "connect " { "connect" } else { "rename" }
+                return operation("board", op, text[p.len()..i].trim(), text[i+4..text.len()].trim())
+            }
+        }
+    }
+    ""
+}
+
+test "session operations preserve entities" {
+    assert plan("On Safari, can you open a new tab?",0,0) == "@web new [\"Safari\",\"\"]"
+    assert plan("No, I meant on the existing tab.",0,0) == "@web correct [\"\",\"\"]"
+    assert plan("Open a tab here called example.org/Docs.",0,0) == "@web new [\"\",\"example.org/Docs\"]"
+    assert plan("Open example.org in Safari",0,0) == "@web visit [\"Safari\",\"example.org\"]"
+    assert plan("Open example dot org in this tab",0,0) == "@web current [\"\",\"example.org\"]"
+    assert plan("Add Design to the board then connect Design to Review",0,0) == "@board add [\"Design\",\"\"]\n@board connect [\"Design\",\"Review\"]"
+    assert plan("Type add Design to the board then open a tab",0,0) == "type \"add Design to the board then open a tab\""
+}
+
+// Scope approximate matching to names supplied by Launch Services for web
+// requests. Only one unambiguous vowel substitution is accepted.
+priv fn browser_name(query: str, names: str) -> str {
+    let q = lower(query)
+    if q.is_empty() { return "" }
+    let best = ""
+    for original in names.lines() {
+        let name = lower(original)
+        if name == q { return original.clone() }
+        if name.len() != q.len() { continue }
+        let changes: i32 = 0
+        for i in 0..q.len() {
+            if name.byte(i) == q.byte(i) { continue }
+            if !vowel(name.byte(i)) || !vowel(q.byte(i)) { changes = 2; break }
+            changes = changes + 1
+        }
+        if changes == 1 {
+            if best.is_empty() { best = original.clone() }
+            else if lower(best) != name { best = "?" }
+        }
+    }
+    best
+}
+
+priv fn vowel(b: u8) -> bool {
+    b == 97 || b == 101 || b == 105 || b == 111 || b == 117
+}
+
+@export("slip_browser")
+pub fn browser(query: [u8], names: [u8], mut dest: [u8]) -> u64 {
+    send(browser_name(std.text.from_utf8_slice(query) ?? "", std.text.from_utf8_slice(names) ?? ""), mut dest)
+}
+
+test "resolve browser names against installed apps only" {
+    assert browser_name("Safori", "Safari\nFirefox") == "Safari"
+    assert browser_name("Safori", "Safari\nSafiri") == "?"
+    assert browser_name("Safori", "Safari\nSafori") == "Safori"
+    assert browser_name("Notes", "Safari\nFirefox") == ""
+}

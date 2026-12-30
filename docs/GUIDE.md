@@ -24,6 +24,13 @@ Live mode can interpret nearby speech as a command. Use **Preview actions** to i
 
 Choose **Show last result** for details. Use **Again** to repeat the last successful request.
 
+## Follow-ups
+
+- In **Guide**, try “Underline the invoice number” or “Draw an arrow to the Search button.” For numbered instructions, ask “Show me how to find an invoice.”
+- In **Control Mac**, “Click that one” refers to the last marked control in the same window. “Click this” uses selection or focus. “Pick the second one” needs a recognizable list.
+- Correct a browser request with “Use this tab.” Say “Continue” to retry an unfinished direct sequence or saved workflow. **Stop** clears the session. Closing Tern loses unfinished work.
+- Teach a spelling with “When I say one set, I mean WhatsApp.” Review or remove it in **Settings → Dictionary**. Corrections apply after transcription.
+
 ## Finder
 
 Try “Open my files and go to Documents, then go to the Annual Reports folder”, or “Open the Annual Reports folder in Documents.” Tern checks each level and opens the final folder once. Spoken spaces can match underscores and hyphens. If two names match, type the exact spelling.

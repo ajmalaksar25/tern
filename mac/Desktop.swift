@@ -11,7 +11,58 @@ struct Problem: LocalizedError {
     var errorDescription: String? { message }
 }
 
+struct ControlReference {
+    let ref: AXNode
+    let snapshot: ElementSnapshot
+    let window: AXNode?
+}
+
 struct Screen {
+    var window: AXNode?
+    var focused: Int?
+    var selected: [Int] = []
+    var annotations = ""
+
+    func reference(_ id: Int) -> ControlReference? {
+        entries[id].map { ControlReference(ref: $0.ref, snapshot: $0.snapshot, window: window) }
+    }
+
+    func ordinal(_ position: Int, after prior: ControlReference?) throws -> Int {
+        // An ordinal needs a single family of sibling controls, in visual order.
+        let anchor = try prior.map { try resolve($0) }
+        let candidates = entries.filter { _, entry in
+            ["AXLink", "AXRow", "AXListItem"].contains(entry.info.role)
+        }
+        let group = anchor.map { candidates[$0] } ?? candidates.min(by: { $0.key < $1.key })?.value
+        guard let item = group,
+              let parent = item.ref.attr(kAXParentAttribute) else { throw Problem("Which list do you mean?") }
+        let peers = candidates.filter { _, entry in
+            entry.info.role == item.info.role && entry.ref.attr(kAXParentAttribute).map { CFEqual($0, parent) } == true
+        }.sorted { a,b in
+            let x = a.value.snapshot.frame, y = b.value.snapshot.frame
+            return (x[1], x[0]) < (y[1], y[0])
+        }
+        guard position > 0, peers.count >= position, anchor != nil || peers.count == candidates.count else {
+            throw Problem("Which list do you mean?")
+        }
+        return peers[position-1].key
+    }
+
+    func resolve(_ prior: ControlReference?) throws -> Int {
+        if let prior {
+            guard prior.snapshot.pid == pid, let window, let old = prior.window,
+                  CFEqual(old.element, window.element),
+                  let match = entries.first(where: { CFEqual($0.value.ref.element, prior.ref.element) &&
+                      $0.value.snapshot.name == prior.snapshot.name && $0.value.snapshot.role == prior.snapshot.role }) else {
+                throw Problem("That control changed. Which one should I use?")
+            }
+            return match.key
+        }
+        if selected.count == 1 { return selected[0] }
+        if selected.isEmpty, let focused { return focused }
+        throw Problem("Which control? Point to it or say its name.")
+    }
+
     var entries: [Int: ElementEntry<AXNode>] = [:]
     var labels = ""
     var text = ""
@@ -23,11 +74,26 @@ struct Screen {
         pid = id
         text = "\(app.localizedName ?? "App") \(mapping.shotW)x\(mapping.shotH)\n"
         guard AXPermission.trusted else { return }
+        let root = AXNode.application(pid: id)
+        let focus = root.focused
+        if let w = root.attr(kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() {
+            window = AXNode(w as! AXUIElement)
+        } else { window = root.windows.first }
+        if let title = window?.title, !title.isEmpty { text += "Window: " + title.components(separatedBy: .controlCharacters).joined(separator: " ") + "\n" }
         let table = ElementReader.table(of: app, mapping: mapping)
         for entry in table.entries {
             let e = entry.info
             guard let id = e.n, e.enabled != false, !e.role.contains("Secure") else { continue }
             entries[id] = entry
+            if let focus, CFEqual(focus.element, entry.ref.element) {
+                focused = id
+                annotations += "Focused #\(id)\n"
+            }
+            if ["AXRow","AXCell","AXListItem","AXRadioButton","AXTab"].contains(e.role),
+               entry.ref.attr(kAXSelectedAttribute) as? Bool == true {
+                selected.append(id)
+                annotations += "Selected #\(id)\n"
+            }
             var names: [String] = []
             for item in [e.title, e.label, e.placeholder, e.help, AXNode.textRoles.contains(e.role) ? nil : e.value, e.id] {
                 guard let item, !item.isEmpty else { continue }
@@ -48,15 +114,16 @@ struct Screen {
         return try await SCScreenshotManager.captureImage(in: rect)
     }
 
-    static func read(_ image: CGImage, in r: CGRect) throws -> [(String, CGPoint)] {
+    static func read(_ image: CGImage, in r: CGRect) throws -> [(String, CGRect)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { item in
             guard let word = item.topCandidates(1).first else { return nil }
-            return (word.string, CGPoint(x: r.minX + item.boundingBox.midX * r.width,
-                                         y: r.minY + (1 - item.boundingBox.midY) * r.height))
+            return (word.string, CGRect(x: r.minX + item.boundingBox.minX * r.width,
+                                        y: r.minY + (1 - item.boundingBox.maxY) * r.height,
+                                        width: item.boundingBox.width * r.width, height: item.boundingBox.height * r.height))
         }
     }
 }
@@ -64,7 +131,7 @@ struct Screen {
 @MainActor final class Ink: NSObject, AVSpeechSynthesizerDelegate {
     var onIdle: (() -> Void)?
     static let shared = Ink()
-    private var activeOverlay: DrawOverlayController?
+    private(set) var activeOverlay: DrawOverlayController?
     private var timer: Timer?
     private var speaker: AVSpeechSynthesizer?
 
@@ -158,6 +225,7 @@ final class InterruptiblePoster: EventPoster {
 // One executor lives for the turn, so modifiers, focus and the last targeted
 // process survive between commands. Its methods run off the main run loop.
 final class Desktop {
+    static let permissionMessage = "Enable Tern in System Settings → Privacy & Security → Accessibility."
     let executor: Executor
     let map: Mapping
     let pointer: (x: Int, y: Int)
@@ -170,6 +238,15 @@ final class Desktop {
         self.mode = mode
         let poster = mode == .drive || mode == .background ? InterruptiblePoster(CGEventPoster()) : nil
         executor = Executor(mode: mode, targetApp: target, poster: poster)
+        executor.targetBrowser = { [weak executor] in
+            guard let executor, let target = executor.targetApp else { return nil }
+            let app: URL?
+            if let running = Apps.find(target)?.bundleURL { app = running }
+            else if case .app(let path) = executor.resolveOpen(target) { app = URL(fileURLWithPath: path) }
+            else { return nil }
+            guard let app, executor.isBrowser(app, Web.sample) else { return nil }
+            return app
+        }
         let p = Displays.pointer
         let display = Displays.containing(p) ?? Displays.main
         map = Mapping(shotW: Int(display.widthPt), shotH: Int(display.heightPt), display: display)
@@ -178,10 +255,11 @@ final class Desktop {
 
     func observe() -> String {
         screen = Screen(executor, map)
-        return screen.text + lastRead
+        return screen.text + screen.annotations + lastRead
     }
 
     var aliases = AppNames.load()
+    var correctTerm: (String) -> String = { $0 }
     var folders = Folders()
 
     func parse(_ line: String, correctNames: Bool = true) throws -> Command {
@@ -199,12 +277,16 @@ final class Desktop {
         switch parsed.result {
         case .rejected(let why): throw Problem(why)
         case .command(.open(let name)) where correctNames:
-            return .open(target: AppNames.resolve(name, aliases: aliases))
+            let target = AppNames.resolve(Web.link(name) == nil ? correctTerm(name) : name, aliases: aliases)
+            return .open(target: Web.link(target)?.absoluteString ?? target)
         case .command(let c): return c
         }
     }
 
+    var namedReference: ControlReference?
+
     func named(_ line: String) async throws -> String {
+        namedReference = nil
         let chunks = line.split(separator: " ", maxSplits: 2)
         guard chunks.count == 3 else { throw Problem("Missing label") }
         let label = try JSONDecoder().decode(String.self, from: Data(chunks[2].utf8))
@@ -218,15 +300,9 @@ final class Desktop {
         }
         if id == "?" { throw Problem("Several controls match \(label). List controls and specify #N.") }
         if !id.isEmpty {
-            if op == "right" || op == "double" {
-                guard let index = Int(id), let entry = screen.entries[index],
-                      let center = entry.snapshot.center, let pt = map.toShot(center.x, center.y),
-                      screen.pid == executor.elementApp(), ElementReader.snapshot(entry.ref) == entry.snapshot else {
-                    throw Problem("Target moved or is off display. Refresh the controls.")
-                }
-                return op == "right" ? "click \(pt.x) \(pt.y) right" : "double \(pt.x) \(pt.y)"
-            }
-            return "\(op) #\(id)"
+            guard let index = Int(id) else { throw Problem("Missing control") }
+            namedReference = screen.reference(index)
+            return try targetLine(op, index)
         }
         guard executor.targetApp == nil, mode != .background, CGPreflightScreenCaptureAccess() else {
             throw Problem("No visible control named \(label)")
@@ -235,11 +311,51 @@ final class Desktop {
         let r = CGRect(x: d.x, y: d.y, width: d.widthPt, height: d.heightPt)
         let words = try Screen.read(await Screen.capture(r), in: r)
         let hits = words.filter { $0.0.localizedCaseInsensitiveCompare(label) == .orderedSame }
-        guard hits.count == 1, let hit = hits.first, let pt = map.toShot(hit.1.x,hit.1.y),
+        guard hits.count == 1, let hit = hits.first, let pt = map.toShot(hit.1.midX,hit.1.midY),
               screen.pid == executor.elementApp() else { throw Problem("No unique visible label for \(label)") }
         if op == "right" { return "click \(pt.x) \(pt.y) right" }
-        if op == "circle" || op == "highlight" { return "circle \(pt.x) \(pt.y) 28" }
+        if ["highlight","circle","box","ellipse","underline","arrow","label"].contains(op) {
+            return try mark(op, hit.1, label)
+        }
         return "\(op == "focus" ? "click" : op) \(pt.x) \(pt.y)"
+    }
+
+    func targetLine(_ op: String, _ id: Int, caption: String = "") throws -> String {
+        guard let entry = screen.entries[id], screen.pid == executor.elementApp(),
+              ElementReader.snapshot(entry.ref) == entry.snapshot else {
+            throw Problem("Target changed. Refresh the controls.")
+        }
+        if op == "right" || op == "double" {
+            guard let c = entry.snapshot.center, let pt = map.toShot(c.x,c.y) else { throw Problem("Target off display") }
+            return op == "right" ? "click \(pt.x) \(pt.y) right" : "double \(pt.x) \(pt.y)"
+        }
+        if op == "underline" {
+            guard let frame = entry.ref.frame else { throw Problem("Missing text bounds") }
+            return try mark(op, frame, "")
+        }
+        if op == "step" && caption.isEmpty { return "step \(stepNumber) #\(id)" }
+        if op == "label" || op == "step" {
+            let text = caption.isEmpty ? (entry.info.title ?? entry.info.label ?? "Here") : caption
+            let quoted = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
+            return "\(op == "step" ? "step \(stepNumber)" : op) #\(id) \(quoted)"
+        }
+        return "\(op) #\(id)"
+    }
+
+    var stepNumber = 1
+
+    private func mark(_ op: String, _ rect: CGRect, _ label: String) throws -> String {
+        guard let a = map.toShot(rect.minX,rect.minY), let b = map.toShot(rect.maxX,rect.maxY+2) else {
+            throw Problem("Target off display")
+        }
+        let w = b.x-a.x, h = b.y-a.y
+        switch op {
+        case "underline": return "line \(a.x) \(b.y) \(b.x) \(b.y)"
+        case "circle": return "circle \(a.x+w/2) \(a.y+h/2) \(max(w,h)/2+4)"
+        case "arrow": return "arrow \(max(0,a.x-45)) \(max(0,a.y-32)) \(a.x) \(a.y+h/2)"
+        case "label": return "label \(a.x) \(b.y) " + String(decoding: try JSONEncoder().encode(label), as: UTF8.self)
+        default: return "\(op) \(a.x) \(a.y) \(w) \(h)"
+        }
     }
 
     func perform(_ cmd: Command) async throws -> String {
@@ -252,7 +368,8 @@ final class Desktop {
         if let onAction {
             let center = entry?.snapshot.center ?? cmd.point.map { map.toGlobal(Double($0.x), Double($0.y)) }
             let label = entry?.info.title ?? entry?.info.label ?? ""
-            onAction("\(cmd.verb.capitalized) \(label)", center.map { CGPoint(x: $0.x, y: $0.y) })
+            let context = screen.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
+            onAction([context, "\(cmd.verb.capitalized) \(label)"].compactMap { $0 }.joined(separator: " · "), center.map { CGPoint(x: $0.x, y: $0.y) })
         }
         try Task.checkCancellation()
         if mode != .dryRun {
@@ -269,11 +386,11 @@ final class Desktop {
                 let image = try await Screen.capture(r)
                 try Task.checkCancellation()
                 if case .copyRegion = cmd { return try check(executor.copyPicture(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))) }
-                lastRead = try Screen.read(image, in: r).map { "\(Int($0.1.x - map.display.x)),\(Int($0.1.y - map.display.y)) \($0.0)" }.joined(separator: "\n")
+                lastRead = try Screen.read(image, in: r).map { "\(Int($0.1.midX - map.display.x)),\(Int($0.1.midY - map.display.y)) \($0.0)" }.joined(separator: "\n")
                 return lastRead
             default: break
             }
-            if cmd.isMutating, !AXPermission.trusted, cmd.verb != "open" { throw Problem("Allow Accessibility in System Settings") }
+            if cmd.isMutating, !AXPermission.trusted, cmd.verb != "open" { throw Problem(Self.permissionMessage) }
         }
         try Task.checkCancellation()
         if let e = entry {

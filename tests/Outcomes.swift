@@ -42,9 +42,15 @@ import ScreenCaptureKit
         guard let pid = control.desk.screen.pid, pid == Int32(CommandLine.arguments[1]),
               before.contains("No search yet") else { throw Problem("Expected the isolated fixture") }
         _ = try await control.run("Search for invoice then press Search")
-        try await Task.sleep(for: .milliseconds(350))
-        let results = control.desk.observe()
-        guard results.contains("Results for invoice"), results.contains("Nothing opened"),
+        // The header can update before the accessibility tree includes the links.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        var results = control.desk.observe()
+        while !results.contains("Link invoice result 3"), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            results = control.desk.observe()
+        }
+        guard results.contains("Link invoice result 3"),
+              results.contains("Results for invoice"), results.contains("Nothing opened"),
               results.contains("Not sent") else { throw Problem("Fixture search failed") }
         let negative = try Blood.completed("Check. Done when the label says Sent.",control.desk.screen.text)
         guard negative.isEmpty else { throw Problem("Falsely verified \(negative)") }

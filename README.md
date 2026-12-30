@@ -1,13 +1,12 @@
-<p align="center">
-  <img src="docs/images/tern.png" width="96" alt="">
-</p>
-<h1 align="center">Tern</h1>
+<h1 align="center">
+  <img src="docs/brand/tern.svg" width="178" alt="Tern">
+</h1>
 <p align="center">Control your Mac by voice or text. Runs locally on Apple silicon.</p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/Dark.png">
-    <img src="docs/images/Start.png" width="760" alt="Tern Home with the live microphone, hold-to-talk shortcut, mode menu and Type button">
+    <img src="docs/images/Start.png" width="760" alt="Tern Home with Start live, Type a command and the hold-to-talk shortcut">
   </picture>
 </p>
 
@@ -32,7 +31,7 @@ Rebuilding often? [Set up local signing](docs/GUIDE.md#keeping-permissions-acros
 
 Click the bird to open Tern. Choose **Preview actions** for a first try. The default **Control Mac** mode sends real input.
 
-| Hold to talk | Toggle live | Type | Stop |
+| Hold to talk | Toggle live | Type a command | Stop |
 | :---: | :---: | :---: | :---: |
 | ⌃⌥ Space | ⌃⌥ L | ⌃⌥ Return | Esc |
 
@@ -43,4 +42,4 @@ Click the bird to open Tern. Choose **Preview actions** for a first try. The def
 
 **Blood** plans direct commands. **Telegram TinyASR** recognizes speech. **Swift** runs the Mac UI and Freefall actions. Apple Intelligence is optional.
 
-[Guide and permissions](docs/GUIDE.md) · [Build without Cargo](docs/GUIDE.md#tinyasr) · [Voice study](docs/STUDY.md) · [Design system](docs/DESIGN.md) · [Measurements](docs/VERIFICATION.md)
+[Guide and permissions](docs/GUIDE.md) · [Build without Cargo](docs/GUIDE.md#tinyasr) · [Voice study](docs/STUDY.md) · [Design system](docs/DESIGN.md) · [Brand assets](docs/brand/) · [Measurements](docs/VERIFICATION.md)

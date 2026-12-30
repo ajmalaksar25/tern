@@ -9,7 +9,7 @@ import Carbon
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(args.isEmpty ? .regular : .accessory)
         if args.isEmpty {
             let menu = MenuController()
             app.delegate = menu
@@ -78,12 +78,17 @@ import Carbon
     private var listeningID = UUID()
     private var live = false
     private var memory = SessionMemory()
-    private var current = ""
     private var lastWorkflow = false
     private var lastOutput = "No results yet"
     private var prior: NSRunningApplication?
     private var liveMenu: NSMenuItem!
     private var typeMenu: NSMenuItem!
+    private let menuMark: NSImage? = {
+        guard let image = TernMark.image?.copy() as? NSImage else { return nil }
+        image.size = NSSize(width: 19, height: 19)
+        image.isTemplate = true
+        return image
+    }()
     private var pillMenu: NSMenuItem!
     private lazy var panel: NSPanel = {
         let p = VoicePanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 64),
@@ -133,6 +138,9 @@ import Carbon
         item.button?.setAccessibilityLabel("Tern")
         hud.statusChanged = { [weak self] phase, live in self?.setStatus(phase, live) }
         library.installMenu()
+        // Dock and app-switcher activation bypass openLibrary.
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(trackFocus(_:)),
+            name: NSWorkspace.didDeactivateApplicationNotification, object: nil)
         item.menu = menu
         Ink.shared.onIdle = { [weak self] in
             guard let self, self.mic == nil && self.worker == nil else { return }
@@ -164,18 +172,25 @@ import Carbon
         add("Quit Tern", #selector(NSApplication.terminate(_:))).target = NSApp
         tap.agentBusy = { [weak self] in self?.worker != nil }
         tap.onDecision = { [weak self] decision, event in
+            let reason: CommandLibrary.Interruption = switch event.kind {
+            case .mouseMove, .mouseDrag: .pointer
+            case .scroll: .scroll
+            case .mouseDown, .mouseUp: .click
+            case .keyDown, .keyUp, .flagsChanged: .keyboard
+            }
             if decision == .interrupt && event.kind == .flagsChanged {
                 if event.flags == 0 { return }
                 // Carbon delivers the live toggle after its modifiers.
                 if let self, self.live {
-                    self.interrupt()
+                    self.interrupt(reason)
                     self.hud.update(.listening, "Listening", live: true)
                     return
                 }
             }
-            self?.pauseInput()
+            self?.pauseInput(reason)
         }
         tap.onEscape = { [weak self] in
+            self?.interrupt(.escape)
             self?.stop()
         }
         var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
@@ -197,7 +212,7 @@ import Carbon
         library.onRun = { [weak self] text, workflow in
             self?.pauseInput()
             self?.restoreFocus()
-            self?.execute(text, workflow: workflow)
+            self?.execute(text, source: .library, workflow: workflow)
         }
         library.onMode = { [weak self] mode in
             guard let self else { return }
@@ -219,6 +234,14 @@ import Carbon
         hud.details = { [weak self] in self?.details() }
         registerShortcuts()
         hud.update(.idle)
+        library.show("Home")
+    }
+
+    @objc private func trackFocus(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+           app.processIdentifier != getpid(), app.activationPolicy == .regular {
+            prior = app
+        }
     }
 
     private func registerShortcuts() {
@@ -253,7 +276,7 @@ import Carbon
     @objc private func history() { openLibrary("History") }
 
     private func openLibrary(_ section: String) {
-        pauseInput()
+        pauseInput(.window)
         if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() { prior = app }
         library.show(section)
     }
@@ -280,7 +303,8 @@ import Carbon
         default: label = live ? "Tern Live" : "Tern"; symbol = live ? "waveform" : "bird.fill"
         }
         item.button?.title = label
-        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.button?.image = symbol == "bird.fill" && menuMark != nil
+            ? menuMark : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         item.button?.setAccessibilityLabel(label)
         library.activity = phase == .working ? "Working" : live ? "Live" : phase == .listening ? "Listening" : "Ready"
     }
@@ -302,8 +326,14 @@ import Carbon
         alert.runModal()
     }
     @objc private func permissions() { openLibrary("Permissions") }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if !library.visible && input.window?.isVisible != true && worker == nil && mic == nil {
+            library.show(library.section)
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        home()
+        if !library.visible { home() } else { library.show(library.section) }
         return false
     }
     @objc private func typeCommand() {
@@ -319,15 +349,16 @@ import Carbon
         input.stringValue = ""
         menu.cancelTracking()
         panel.orderOut(nil)
-        execute(text)
+        execute(text, source: .typed)
     }
 
     private func monitor() {
+        tap.tolerance = library.pointerTolerance.effective(for: mode)
         if !monitoring && (CGPreflightListenEventAccess() || AXPermission.trusted) { monitoring = tap.start() }
     }
 
     @objc private func toggleLive() {
-        if live { pauseInput() } else { startListening(continuous: true) }
+        if live { pauseInput(.stopped) } else { startListening(continuous: true) }
     }
 
     private func startListening(continuous: Bool) {
@@ -403,21 +434,30 @@ import Carbon
 
     private func spoken(_ text: String) {
         // Stop always wins, even if a personal term overlaps it.
-        execute(text, voice: true)
+        execute(text, source: .voice)
     }
 
-    private var currentWorkflow = false
-    private func execute(_ request: String, workflow: Bool = false, voice: Bool = false) {
+    private func execute(_ request: String, source: CommandLibrary.Source, workflow: Bool = false) {
         let spoken = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty else { return }
+        interrupt()
+        let voice = source == .voice
+        library.begin(spoken, source: source, workflow: workflow)
+        func fail(_ message: String) {
+            library.complete("Failed", failure: message)
+            if !live { stopMonitoring() }
+            failure(message)
+        }
         let directive: String
         do { directive = workflow ? "" : try Blood.session(spoken) }
-        catch { stop(); failure(error.localizedDescription); return }
+        catch { stop(); fail(error.localizedDescription); return }
         if directive == "@stop" {
+            library.complete("Stopped", interruption: .stopped)
             stop()
             return
         }
-        interrupt()
         if !workflow, let reply = library.learn(spoken) {
+            library.complete("Completed")
             show(reply)
             hud.update(.result, reply, "Personal dictionary", live: live)
             if !live { stopMonitoring() }
@@ -428,8 +468,7 @@ import Carbon
         if directive.hasPrefix("@workflow ") {
             let name = String(directive.dropFirst("@workflow ".count)).trimmingCharacters(in: .punctuationCharacters)
             guard let saved = library.workflow(named: name) else {
-                failure("No workflow named “\(name)”")
-                if !live { stopMonitoring() }
+                fail("No workflow named “\(name)”")
                 return
             }
             body = saved
@@ -438,8 +477,7 @@ import Carbon
             body = previous
             multi = lastWorkflow
         }
-        current = body
-        currentWorkflow = multi
+        library.resolve(body, workflow: multi)
         let text = body, steps = multi
         let id = UUID()
         turn = id
@@ -501,10 +539,11 @@ import Carbon
         let result = state.result
         if !live && !Ink.shared.active { stopMonitoring() }
         let outcome = failed ? (state.question.isEmpty ? "Failed" : "Needs clarification") : result == "Stopped" ? "Stopped" : mode == .dryRun ? "Previewed" : unverified ? "Sent" : "Completed"
-        library.record(current, outcome: outcome, workflow: currentWorkflow, failure: failed ? result : nil)
+        guard let entry = library.complete(outcome, failure: failed ? result : nil) else { return }
+        let current = entry.text
         if !failed && result != "Stopped", let route = try? Blood.plan(current), route != "@again", route != "@continue" {
             previous = current
-            lastWorkflow = currentWorkflow
+            lastWorkflow = entry.workflow == true
         }
         if failed { failure(result) }
         else {
@@ -518,28 +557,28 @@ import Carbon
         if monitoring { tap.stop(); monitoring = false }
     }
 
-    private func interrupt() {
+    private func interrupt(_ reason: CommandLibrary.Interruption = .replaced) {
         guard let task = worker else { return }
         turn = UUID()
         retiring = task
         memory.result = "Interrupted by the user"
         task.cancel()
         worker = nil
-        library.record(current, outcome: "Stopped", workflow: currentWorkflow)
+        library.complete("Stopped", interruption: reason)
         hud.clearCursor()
     }
 
     @objc private func stop() {
-        pauseInput()
+        pauseInput(.stopped)
         retiring = nil
         memory = SessionMemory()
         previous = ""
         lastWorkflow = false
     }
 
-    private func pauseInput() {
+    private func pauseInput(_ reason: CommandLibrary.Interruption = .replaced) {
         stopMonitoring()
-        interrupt()
+        interrupt(reason)
         listeningID = UUID()
         input.window?.orderOut(nil)
         held = false
@@ -552,5 +591,5 @@ import Carbon
         hud.update(.idle)
         show("Hold \(library.modifiers)Space to talk")
     }
-    func applicationWillTerminate(_ notification: Notification) { stop() }
+    func applicationWillTerminate(_ notification: Notification) { pauseInput(.quit) }
 }

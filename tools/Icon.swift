@@ -5,7 +5,7 @@ func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255,
             blue: CGFloat(hex & 255) / 255, alpha: alpha)
 }
-let mint = 0x70EAD0, teal = 0x008878, ink = 0x102421
+let mint = 0x70EAD0, ink = 0x102421
 
 // Everything is laid out on a 1024 canvas, y up. The tile follows the macOS icon grid.
 let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
@@ -75,19 +75,19 @@ func drawIcon(scale: CGFloat) {
     NSGraphicsContext.restoreGraphicsState()
 
     clipped(plate) {
-        gradient([(0x18352F, 0), (ink, 0.5), (0x091614, 1)], from: pt(300, 924), to: pt(700, 100))
-        NSGradient(starting: rgb(teal, 0.34), ending: rgb(teal, 0))!
+        gradient([(0xB7FFEB, 0), (mint, 0.46), (0x32CAB0, 1)], from: pt(300, 924), to: pt(700, 100))
+        NSGradient(starting: rgb(0xEDFFF9, 0.32), ending: rgb(0xEDFFF9, 0))!
             .draw(fromCenter: pt(400, 700), radius: 0, toCenter: pt(400, 700), radius: 520, options: [])
     }
-    innerEdge(plate, rgb(0xD6FFF4, 0.24), dy: -5, blur: 5, scale: scale)
-    innerEdge(plate, .black.withAlphaComponent(0.5), dy: 6, blur: 9, scale: scale)
+    innerEdge(plate, rgb(0xF3FFFC, 0.8), dy: -5, blur: 5, scale: scale)
+    innerEdge(plate, rgb(ink, 0.22), dy: 6, blur: 9, scale: scale)
 
     guard let mark = NSImage(contentsOfFile: "docs/brand/mark.svg") else { fatalError("Missing mark") }
-    let rect = CGRect(x: 188, y: 198, width: 640, height: 640)
+    let rect = CGRect(x: 216, y: 194, width: 616, height: 616)
     let layer = NSGraphicsContext.current!.cgContext
     layer.beginTransparencyLayer(auxiliaryInfo: nil)
     mark.draw(in: rect)
-    rgb(mint).setFill()
+    rgb(ink).setFill()
     rect.fill(using: .sourceIn)
     layer.endTransparencyLayer()
 }

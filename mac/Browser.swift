@@ -239,7 +239,15 @@ extension Agent {
         while active() == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
         guard let app = active() else { throw Problem("Couldn’t confirm \(name) as the target.") }
         let page = BrowserWindow(app: app)
-        guard let window = page.window else { throw Problem("No visible browser window.") }
+        // A cold browser can be frontmost before its window is exposed to Accessibility.
+        while page.window == nil && ContinuousClock.now < deadline {
+            guard active()?.processIdentifier == app.processIdentifier else { throw Problem("Browser focus changed.") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try Task.checkCancellation()
+        guard active()?.processIdentifier == app.processIdentifier, let window = page.window else {
+            throw Problem("No visible browser window.")
+        }
         if let saved = intent.window, !CFEqual(saved.element, window.element) {
             throw Problem("The browser window changed. Select it and say “use this tab”.")
         }

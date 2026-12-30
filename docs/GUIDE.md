@@ -1,6 +1,6 @@
 # Using Tern
 
-Open **Settings → Permissions** in Tern. **Request** asks macOS for access. Each **Settings ↗** button opens its privacy pane, even if you already answered. If Tern isn’t listed, click **Request** first. Reopen Tern if a change hasn’t taken effect.
+Open **Settings → Permissions** in Tern. **Request access** asks macOS for permission. **Allowed ↗** opens that permission’s pane. Right-click either button to open System Settings directly. Reopen Tern if a change hasn’t taken effect.
 
 ## Keeping permissions across builds
 
@@ -12,12 +12,13 @@ After switching identities, macOS may show an old grant. If a switch is already 
 
 <img src="images/Idle.png" alt="Home, live mode, type and quit" width="158">
 
-Click the bird for Home, the waveform for Live, the keyboard to type, or the power button to quit Tern. **⌘W** closes the window. **⌘Q** quits while Tern has focus. Hide the strip from the menu bar.
+Click the bird for Home, the waveform for Live, the keyboard to type, or the power button to quit Tern. **⌘W** closes the window. Tern stays in the Dock and ⌘Tab until you quit with **⌘Q**. Hide the strip from the menu bar.
 
 - Hold **⌃⌥ Space** and release to submit one request.
 - Press **⌃⌥ L** to listen across turns. Pause between commands. A new partial transcript interrupts current work. Say “Stop listening” to end the session.
-- Press **⌃⌥ Return** to type. Return submits.
-- Click **Stop** or press **Esc** to interrupt. With permission, physical input also interrupts a running menu-bar task. Events already sent cannot be recalled.
+- Press **⌃⌥ Return** from any app or **⌘K** in Tern to type a command. Return submits. Esc dismisses the box.
+- In Tern, **⌘1**, **⌘2** and **⌘3** open Home, History and Workflows. **⌘F** searches History. **⌘,** opens Settings.
+- Click **Stop** or press **Esc** to interrupt. Physical input can also interrupt a task. If pointer drift stops commands, choose **Settings → Takeover → Assistive**. Events already sent cannot be recalled.
 
 Live mode can interpret nearby speech as a command. Use **Preview actions** to inspect the plan first. A planner preview shows only the next step.
 
@@ -43,7 +44,9 @@ Try “Open my files and go to Documents, then go to the Annual Reports folder�
 
 ## Fix a misheard app
 
-Choose **History → Edit** to correct a failed command and retry. The failure reason stays visible for this session.
+Filter **History** by Typed, Voice or Unfinished. Select a row to see the full command and outcome. The circular arrow runs it again. Use **… → Edit command** to change it first.
+
+New entries show how a command started and what interrupted it. Detailed errors stay in memory for this session.
 
 For repeat errors, use **Settings → App name corrections**. Enter just the name Tern heard and the intended app. Save to add or replace a correction. Corrections stay on this Mac and apply to app launches. Dictation and raw command lines stay literal.
 

@@ -7,15 +7,38 @@ import SwiftUI
 /// History, saved workflows and settings. Nothing leaves this Mac, and history
 /// stays in memory unless the user opts in. Audio and screen content are never stored.
 @MainActor @Observable final class CommandLibrary {
-    fileprivate struct Entry: Identifiable, Codable {
+    enum Source: String, Codable { case typed, voice, library }
+
+    enum Interruption: String, Codable {
+        case pointer = "Pointer moved", click = "Mouse click", scroll = "Scrolled"
+        case keyboard = "Keyboard input", escape = "Escape pressed", replaced = "New request"
+        case stopped = "Stop pressed", quit = "Tern quit", window = "Tern opened"
+    }
+
+    struct Entry: Identifiable, Codable {
         var id = UUID()
         var date = Date()
         var text: String
         var outcome: String
         var workflow: Bool?
+        var source: Source?
+        var submitted: String?
+        var interruption: Interruption?
+        var sourceName: String? {
+            switch source {
+            case .typed: "Typed"
+            case .voice: "Voice"
+            case .library: workflow == true ? "Workflow" : "Replay"
+            case nil: nil
+            }
+        }
+        var subtitle: String {
+            [sourceName, outcome, interruption?.rawValue ?? failure].compactMap { $0 }.joined(separator: " · ")
+        }
+        var displayText: String { submitted ?? text }
         var failure: String?
         // Errors can contain window details. Only keep them for this session.
-        enum CodingKeys: CodingKey { case id, date, text, outcome, workflow }
+        enum CodingKeys: CodingKey { case id, date, text, outcome, workflow, source, submitted, interruption }
     }
     fileprivate struct Workflow: Identifiable, Codable {
         var id = UUID()
@@ -45,6 +68,9 @@ import SwiftUI
     /// 0 Control Option, 1 Command Option, 2 Control Shift.
     var shortcutIndex: Int { didSet { setting(shortcutIndex, "shortcutIndex") } }
     var accurate: Bool { didSet { setting(accurate, "accurate") } }
+    var pointerTolerance: PointerTolerance {
+        didSet { defaults.set(pointerTolerance.rawValue, forKey: "pointerTolerance") }
+    }
     var directOnly: Bool { didSet { setting(directOnly, "directOnly") } }
 
     fileprivate(set) var aliases: [String: String] {
@@ -108,13 +134,16 @@ import SwiftUI
             saveHistory()
         }
     }
+    fileprivate var running: Entry?
     fileprivate var history: [Entry] { didSet { saveHistory() } }
     fileprivate var workflows: [Workflow] { didSet { save(workflows, "workflows") } }
-    fileprivate var section = "Home"
+    fileprivate(set) var section = "Home"
     // View state lives here because @State needs a macro plugin that only ships with Xcode.
     fileprivate var selectedWorkflow: Workflow.ID?
     fileprivate var selectedEntry: Entry.ID?
     fileprivate var search = ""
+    fileprivate var historyFilter = "All"
+    fileprivate var focusSearch = false
     fileprivate var confirmingClear = false
     fileprivate var confirmingDelete = false
 
@@ -128,6 +157,7 @@ import SwiftUI
         vocabulary = Vocabulary(words)
         shortcutIndex = min(max(defaults.integer(forKey: "shortcutIndex"), 0), 2)
         accurate = defaults.object(forKey: "accurate") as? Bool ?? true
+        pointerTolerance = PointerTolerance(rawValue: defaults.string(forKey: "pointerTolerance") ?? "") ?? .standard
         directOnly = defaults.bool(forKey: "directOnly")
         let keep = defaults.bool(forKey: "keepHistory")
         keepHistory = keep
@@ -142,8 +172,30 @@ import SwiftUI
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func record(_ text: String, outcome: String, workflow: Bool, failure: String? = nil) {
-        history.insert(Entry(text: text, outcome: outcome, workflow: workflow, failure: failure), at: 0)
+    func begin(_ text: String, source: Source, workflow: Bool) {
+        search = ""
+        historyFilter = "All"
+        selectedEntry = nil
+        running = Entry(text: text, outcome: "Running", workflow: workflow, source: source)
+    }
+
+    func resolve(_ body: String, workflow: Bool) {
+        guard var entry = running else { return }
+        if entry.source != .library && entry.text != body { entry.submitted = entry.text }
+        entry.text = body
+        entry.workflow = workflow
+        running = entry
+    }
+
+    @discardableResult
+    func complete(_ outcome: String, failure: String? = nil, interruption: Interruption? = nil) -> Entry? {
+        guard var entry = running else { return nil }
+        running = nil
+        entry.outcome = outcome
+        entry.failure = failure
+        entry.interruption = interruption
+        history.insert(entry, at: 0)
+        return entry
     }
 
     fileprivate func saveCorrection() {
@@ -224,11 +276,22 @@ import SwiftUI
         return window
     }
 
-    /// A menu-bar app has no main menu, so text fields would lose copy, paste and undo.
+    @objc private func navigate(_ item: NSMenuItem) {
+        switch item.keyEquivalent {
+        case ",": show("Settings")
+        case "f": show("History"); focusSearch = true
+        case "k": onType?()
+        default: show(item.title)
+        }
+    }
+
     func installMenu() {
-        guard NSApp.mainMenu == nil else { return }
+        // Regular Dock apps may already have a placeholder menu at launch.
         let main = NSMenu()
         let app = NSMenu(title: "Tern")
+        app.addItem(withTitle: "Settings…", action: #selector(navigate(_:)), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Tern", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Tern", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.addItem(withTitle: "Tern", action: nil, keyEquivalent: "").submenu = app
         let edit = NSMenu(title: "Edit")
@@ -244,6 +307,12 @@ import SwiftUI
         let item = NSMenuItem()
         item.submenu = edit
         main.addItem(item)
+        let view = NSMenu(title: "View")
+        for (title, key) in [("Home", "1"), ("History", "2"), ("Workflows", "3"),
+                             ("Search History…", "f"), ("Type a Command…", "k")] {
+            view.addItem(withTitle: title, action: #selector(navigate(_:)), keyEquivalent: key).target = self
+        }
+        main.addItem(withTitle: "View", action: nil, keyEquivalent: "").submenu = view
         NSApp.mainMenu = main
     }
 }
@@ -268,10 +337,16 @@ private struct LibraryView: View {
             .background(Color.primary.opacity(0.045), in: Capsule())
             .frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {
-                HStack(spacing: 6) {
-                    TernMark().frame(width: 19, height: 19).foregroundStyle(Color.accentInk).accessibilityHidden(true)
-                    Text(library.activity).font(TernDesign.label)
-                }.padding(.leading, 20).accessibilityElement(children: .combine)
+                if library.section != "Home" {
+                    Button { library.section = "Home" } label: {
+                        TernMark().frame(width: 24, height: 24).foregroundStyle(Color.accentInk)
+                            .padding(5).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, TernDesign.gutter - 5)
+                    .accessibilityLabel("Tern Home, \(library.activity)")
+                    .help("Tern Home · \(library.activity)")
+                }
             }
             .overlay(alignment: .trailing) {
                 Button { library.section = "Settings" } label: {
@@ -287,8 +362,8 @@ private struct LibraryView: View {
                 .help("Settings")
                 .padding(.trailing, 18)
             }
-            .padding(.top, 18)
-            .padding(.bottom, 16)
+            .padding(.top, 30)
+            .padding(.bottom, 12)
             Group {
                 switch library.section {
                 case "Workflows": WorkflowsView(library: library)
@@ -318,16 +393,17 @@ private struct LibraryView: View {
                 .menuStyle(.borderlessButton).fixedSize()
                 .help("Choose how Tern acts")
                 Spacer()
-                Button { library.onType?() } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "keyboard")
-                        Text("Type")
-                        Text("\(library.modifiers)↩").foregroundStyle(.secondary)
+                if library.section == "Home" {
+                    HStack(spacing: 6) {
+                        Text("Hold")
+                        Keycap(library.modifiers)
+                        Keycap("Space")
+                        Text("to talk")
                     }
+                    .foregroundStyle(.secondary).font(.body)
+                } else {
+                    TypeCommandButton(library: library)
                 }
-                .buttonStyle(TernButton(kind: .surface))
-                .fixedSize()
-                .accessibilityLabel("Type a command")
             }
             .padding(.horizontal, TernDesign.gutter)
             .frame(height: 62)
@@ -368,31 +444,46 @@ private struct HomeView: View {
                     Label("Enable Accessibility to control apps", systemImage: "hand.raised")
                 }.buttonStyle(.link)
             }
-            Spacer(minLength: 4)
-            Text("Tern").font(TernDesign.display).tracking(-0.8)
-            ZStack {
-                SoundRibbon()
-                TalkOrb { library.onLive?() }
-            }
-            .frame(minHeight: 122, maxHeight: 195)
-            Button { library.onLive?() } label: {
-                HStack(spacing: 8) {
-                    Text("Start live").font(.system(size: 16, weight: .semibold))
-                    Keycap("\(library.modifiers)L")
+            Spacer(minLength: 8)
+            TernSignature().accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                Button { library.onLive?() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mic.fill")
+                        Text("Start live")
+                        Text("\(library.modifiers)L").opacity(0.7)
+                    }.font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 6).frame(height: 46)
                 }
-            }.buttonStyle(.plain)
-            HStack(spacing: 6) {
-                Text("Hold")
-                Keycap(library.modifiers)
-                Keycap("Space")
-                Text("to talk")
-            }
-            .foregroundStyle(.secondary).font(.body)
-            .padding(.top, 14)
-            Spacer(minLength: 12)
+                .buttonStyle(TernButton(kind: .primary))
+                .accessibilityLabel("Start live mode")
+                .help("Keep listening until you stop Live")
+                TypeCommandButton(library: library, prominent: true)
+            }.padding(.top, 36)
+            Spacer(minLength: 16)
         }
-        .background(RadialGradient(colors: [TernDesign.mint.opacity(0.12), .clear],
-                                   center: .center, startRadius: 0, endRadius: 275))
+    }
+}
+
+private struct TypeCommandButton: View {
+    let library: CommandLibrary
+    var prominent = false
+
+    var body: some View {
+        Button { library.onType?() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "keyboard")
+                Text("Type a command")
+                Text("\(library.modifiers)↩").foregroundStyle(.secondary)
+            }
+            .font(prominent ? .system(size: 15, weight: .medium) : TernDesign.label)
+            .padding(.horizontal, prominent ? 6 : 0)
+            .frame(height: prominent ? 46 : 36)
+        }
+        .buttonStyle(TernButton(kind: .surface))
+        .fixedSize()
+        .accessibilityLabel("Type a command")
+        .help("Enter a command with the keyboard instead of speaking")
     }
 }
 
@@ -407,37 +498,63 @@ private struct Header<Actions: View>: View {
             actions
         }
         .padding(.horizontal, TernDesign.gutter)
-        .padding(.bottom, 16)
+        .padding(.bottom, 10)
     }
 }
 
 private struct HistoryView: View {
     @Bindable var library: CommandLibrary
 
+    @FocusState private var searching: Bool
+
     private var entries: [CommandLibrary.Entry] {
-        library.search.isEmpty ? library.history : library.history.filter { $0.text.localizedStandardContains(library.search) }
+        let all = library.running.map { [$0] + library.history } ?? library.history
+        return all.filter { entry in
+            let matches: Bool = switch library.historyFilter {
+            case "Unfinished": ["Stopped", "Failed", "Needs clarification"].contains(entry.outcome)
+            case "All": true
+            default: entry.sourceName == library.historyFilter
+            }
+            return matches && (library.search.isEmpty || [entry.displayText, entry.text, entry.subtitle]
+                .contains { $0.localizedStandardContains(library.search) })
+        }
     }
 
     var body: some View {
+        let results = entries
         VStack(spacing: 0) {
-            if !library.history.isEmpty {
-                Header(title: "History") {
-                    TextField("Search", text: $library.search)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 180)
-                    Button("Clear…") { library.confirmingClear = true }
+            Header(title: "History") {
+                Picker("Filter history", selection: $library.historyFilter) {
+                    ForEach(["All", "Typed", "Voice", "Unfinished"], id: \.self) { Text($0) }
                 }
+                .labelsHidden().fixedSize().accessibilityLabel("Filter history")
+                TextField("Search history", text: $library.search)
+                    .textFieldStyle(.roundedBorder).frame(width: 180)
+                    .focused($searching).accessibilityLabel("Search history")
+                Menu {
+                    Button("Clear history…", role: .destructive) { library.confirmingClear = true }
+                        .disabled(library.history.isEmpty)
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("History options")
             }
-            if library.history.isEmpty {
-                ContentUnavailableView("No history yet", systemImage: "clock")
-            } else if entries.isEmpty {
-                ContentUnavailableView.search(text: library.search)
+            if library.history.isEmpty && library.running == nil {
+                ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Typed and spoken commands appear here."))
+            } else if results.isEmpty {
+                ContentUnavailableView("No matching commands", systemImage: "magnifyingglass", description: Text("Change the filter or search term."))
             } else {
-                List(entries, selection: $library.selectedEntry) { entry in
+                List(results, selection: $library.selectedEntry) { entry in
                     row(entry)
                 }
+                .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
+            }
+        }
+        .onChange(of: library.focusSearch, initial: true) { _, focus in
+            if focus {
+                searching = true
+                library.focusSearch = false
             }
         }
         .confirmationDialog("Clear all history?", isPresented: $library.confirmingClear) {
@@ -446,53 +563,49 @@ private struct HistoryView: View {
     }
 
     private func row(_ entry: CommandLibrary.Entry) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: symbol(entry.outcome))
-                .foregroundStyle(entry.outcome == "Failed" ? Color.red : entry.outcome == "Completed" ? Color.accentInk : Color.secondary)
-                .frame(width: 18)
-                .accessibilityLabel(entry.outcome)
-                .help(entry.outcome)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(entry.text)
+                .foregroundStyle(entry.outcome == "Failed" ? Color.orange : entry.outcome == "Completed" ? Color.accentInk : .secondary)
+                .font(.system(size: 15, weight: .medium)).frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.displayText).font(.body.weight(.medium))
                     .lineLimit(library.selectedEntry == entry.id ? nil : 2)
-                if let failure = entry.failure {
-                    Text(failure).font(.callout).foregroundStyle(.secondary)
-                        .lineLimit(library.selectedEntry == entry.id ? nil : 2)
-                }
+                Text(entry.subtitle).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(library.selectedEntry == entry.id ? nil : 1)
+                    .help(entry.subtitle)
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             Text(entry.date.formatted(date: Calendar.current.isDateInToday(entry.date) ? .omitted : .abbreviated,
                                       time: .shortened))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-            if ["Failed", "Needs clarification"].contains(entry.outcome) && entry.workflow != true {
-                Button("Edit") { library.onEdit?(entry.text) }
-                    .buttonStyle(.borderless)
+                .font(.caption).foregroundStyle(.secondary).fixedSize()
+            if entry.outcome != "Running" {
+                Button {
+                    library.run(entry.text, workflow: entry.workflow == true)
+                } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 26, height: 26).contentShape(.circle)
+                }
+                .buttonStyle(.borderless).help("Run again").accessibilityLabel("Run again")
+                Menu { actions(entry) } label: {
+                    Image(systemName: "ellipsis").frame(width: 24, height: 26)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("More actions")
             }
-            Button("Run again", systemImage: "play.fill") { library.run(entry.text, workflow: entry.workflow == true) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Run again")
-            Menu {
-                actions(entry)
-            } label: {
-                Image(systemName: "ellipsis")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More actions")
         }
         .padding(.vertical, 5)
-        .contextMenu { actions(entry) }
+        .contextMenu { if entry.outcome != "Running" { actions(entry) } }
     }
 
     @ViewBuilder private func actions(_ entry: CommandLibrary.Entry) -> some View {
+        if entry.workflow != true || entry.submitted != nil {
+            Button("Edit command…") { library.onEdit?(entry.displayText) }
+        }
         Button("Run Again") { library.run(entry.text, workflow: entry.workflow == true) }
         Button("Copy") {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(entry.text, forType: .string)
+            NSPasteboard.general.setString(entry.displayText, forType: .string)
         }
         Button("Save as Workflow") { library.addWorkflow(steps: entry.text) }
         Divider()
@@ -501,6 +614,8 @@ private struct HistoryView: View {
 
     private func symbol(_ outcome: String) -> String {
         switch outcome {
+        case "Running": "clock"
+        case "Sent": "paperplane"
         case "Completed": "checkmark.circle"
         case "Needs clarification": "questionmark.circle"
         case "Failed": "exclamationmark.triangle"
@@ -621,6 +736,12 @@ private struct SettingsView: View {
                     LabeledContent("Type a command", value: "\(library.modifiers)Return")
                     LabeledContent("Live mode", value: "\(library.modifiers)L")
                 }
+                Section("Takeover") {
+                    Picker("Pointer movement", selection: $library.pointerTolerance) {
+                        ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title) }
+                    }
+                    Text(library.pointerTolerance.note).font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Models") {
                     Picker("Speech recognition", selection: $library.accurate) {
                         Text("Faster").tag(false)
@@ -657,7 +778,7 @@ private struct SettingsView: View {
                 }
                 Section("Privacy") {
                     Toggle("Keep history on this Mac", isOn: $library.keepHistory)
-                    Text("Includes dictated text. Turn off to erase saved history.")
+                    Text("Includes typed and spoken commands. Turn off to erase saved history.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -757,9 +878,7 @@ private struct PermissionsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: "Mac permissions") {
-                Button("Back to Settings") { library.section = "Settings" }
-            }
+            Header(title: "Mac permissions") { EmptyView() }
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(OnboardingPermission.allCases, id: \.self) { permission in
@@ -773,25 +892,33 @@ private struct PermissionsView: View {
                                 Text(info.purpose).font(.callout).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if allowed {
-                                Label("Allowed", systemImage: "checkmark").foregroundStyle(Color.accentInk)
-                            } else if library.pendingPermission == permission {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Button("Request") { library.pendingPermission = permission }
-                                    .buttonStyle(.link)
-                                    .disabled(library.pendingPermission != nil)
-                                    .accessibilityLabel("Request \(info.name) access")
-                            }
-                            Button { openSettings(permission) } label: {
+                            let waiting = library.pendingPermission == permission
+                            let page = permission == .accessibility ? ControlPermission.page() : info.name
+                            Button {
+                                if allowed { openSettings(permission) }
+                                else { library.pendingPermission = permission }
+                            } label: {
                                 HStack(spacing: 6) {
-                                    Text("Settings")
-                                    Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                                    if waiting {
+                                        ProgressView().controlSize(.small)
+                                    } else if allowed {
+                                        Image(systemName: "checkmark")
+                                        Text("Allowed")
+                                        Image(systemName: "arrow.up.right").font(.caption)
+                                    } else {
+                                        Text("Request access")
+                                    }
                                 }
+                                .frame(width: 104)
+                                .foregroundStyle(allowed ? Color.accentInk : Color.primary)
                             }
                             .buttonStyle(TernButton(kind: .surface))
-                            .accessibilityLabel("Open \(info.name) settings")
-                            .help("Open \(permission == .accessibility ? ControlPermission.page() : info.name) in System Settings")
+                            .disabled(!allowed && library.pendingPermission != nil)
+                            .accessibilityLabel(allowed ? "Allowed. Open \(info.name) settings" : "Request \(info.name) access")
+                            .help(allowed ? "Open \(page) in System Settings" : "Request \(info.name) access for Tern")
+                            .contextMenu {
+                                Button("Open System Settings") { openSettings(permission) }
+                            }
                         }
                         .frame(minHeight: 46)
                     }
@@ -818,9 +945,7 @@ private struct DictionaryView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Header(title: "Personal dictionary") {
-                Button("Settings") { library.section = "Settings" }
-            }
+            Header(title: "Personal dictionary") { EmptyView() }
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Applies to speech only. Saved on this Mac.")

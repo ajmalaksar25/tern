@@ -10,6 +10,8 @@ extension MenuController {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         defer { UserDefaults.standard.removePersistentDomain(forName: ControllerChecks.suite) }
+        let defaults = UserDefaults(suiteName: ControllerChecks.suite)!
+        defaults.set(true, forKey: "keepHistory")
         let menu = MenuController()
         menu.liveMenu = NSMenuItem()
         menu.library.mode = .dryRun
@@ -20,6 +22,20 @@ extension MenuController {
             menu.submit()
             _ = await menu.worker?.value
         }
+        func history() throws -> [CommandLibrary.Entry] {
+            try JSONDecoder().decode([CommandLibrary.Entry].self, from: defaults.data(forKey: "history")!)
+        }
+        await typed("Run workflow missing")
+        await typed("stop")
+        menu.typeCommand()
+        menu.input.stringValue = "Open Calculator"
+        menu.submit()
+        menu.pauseInput(.keyboard)
+        _ = await menu.retiring?.value
+        let records = try history()
+        precondition(records.map(\.outcome) == ["Stopped", "Stopped", "Failed"])
+        precondition(records.first?.interruption == .keyboard && records.allSatisfy { $0.source == .typed })
+        print("Early failure, typed stop and physical input each recorded once")
         await typed("Open example.org/Case in Safari")
         await typed("Use this tab")
         precondition(menu.lastOutput.contains("Safari · Existing tab https://example.org/Case"), menu.lastOutput)

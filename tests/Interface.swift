@@ -23,10 +23,12 @@
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let library = CommandLibrary(defaults: defaults)
+        NSApp.mainMenu = NSMenu() // A regular app can start with an existing menu.
         library.installMenu()
         let items = NSApp.mainMenu!.items.flatMap { $0.submenu?.items ?? [] }
         precondition(items.contains { $0.keyEquivalent == "q" && $0.action == #selector(NSApplication.terminate(_:)) })
         precondition(items.contains { $0.keyEquivalent == "w" && $0.action == #selector(NSWindow.performClose(_:)) })
+        precondition(Set(["1", "2", "3", ",", "f", "k"]).isSubset(of: Set(items.map(\.keyEquivalent))))
         precondition(Set(OnboardingPermission.allCases.map { $0.info.pane }) ==
                      ["Accessibility", "ScreenCapture", "Microphone", "ListenEvent"])
         precondition(library.learn("When I say one set, I mean WhatsApp.") != nil)
@@ -34,6 +36,7 @@
         precondition(library.learn("Type when I say X I mean Y") == nil)
         let view = LibraryView(library: library)
         try render(view, "Empty", 760, 500)
+        try render(view, "Dark", 760, 500, dark: true)
         var mode: InputMode?
         library.onMode = { mode = $0 }
         library.mode = .dryRun
@@ -41,13 +44,15 @@
         try render(view, "Compact", 660, 400, dark: true)
         library.section = "History"
         let task = "Open Calculator\nPress Command N"
-        library.record(task, outcome: "Completed", workflow: true)
+        library.begin(task, source: .library, workflow: true)
+        library.complete("Completed")
         precondition(CommandLibrary(defaults: defaults).history.isEmpty)
         library.keepHistory = true
         precondition(CommandLibrary(defaults: defaults).history.first?.text == task)
         library.keepHistory = false
         precondition(defaults.data(forKey: "history") == nil)
-        library.record("Scroll down", outcome: "Previewed", workflow: false)
+        library.begin("Scroll down", source: .voice, workflow: false)
+        library.complete("Previewed")
         library.heardName = "The Paper Plane"
         library.intendedName = "Telegram"
         library.saveCorrection()
@@ -55,11 +60,31 @@
         library.aliases["paper plane"] = nil
         precondition(AppNames.load(defaults).isEmpty)
         library.keepHistory = true
-        library.record("Open UnknownApp", outcome: "Failed", workflow: false, failure: "Couldn’t find UnknownApp")
+        library.search = "old search"
+        library.begin("Open UnknownApp", source: .typed, workflow: false)
+        precondition(library.search.isEmpty && library.running?.source == .typed)
+        library.complete("Failed", failure: "Couldn’t find UnknownApp")
+        precondition(library.complete("Stopped") == nil && library.history.count == 3)
         precondition(library.history.first?.failure != nil)
-        precondition(CommandLibrary(defaults: defaults).history.first?.failure == nil)
+        let loaded = CommandLibrary(defaults: defaults).history
+        precondition(loaded.first?.failure == nil && loaded.first?.source == .typed)
+        precondition(loaded[1].source == .voice && loaded[2].source == .library)
+        library.begin("Run workflow Calculate", source: .typed, workflow: false)
+        library.resolve(task, workflow: true)
+        library.complete("Stopped", interruption: .pointer)
+        let expanded = CommandLibrary(defaults: defaults).history.first!
+        precondition(expanded.displayText == "Run workflow Calculate" && expanded.text == task && expanded.workflow == true)
+        precondition(expanded.subtitle == "Typed · Stopped · Pointer moved")
+        var legacy = try JSONSerialization.jsonObject(with: defaults.data(forKey: "history")!) as! [[String: Any]]
+        legacy[0]["interruption"] = nil
+        legacy[0]["submitted"] = nil
+        legacy[0]["source"] = nil
+        defaults.set(try JSONSerialization.data(withJSONObject: legacy), forKey: "history")
+        let reloaded = CommandLibrary(defaults: defaults).history
+        precondition(reloaded.count == 4 && reloaded[0].source == nil && reloaded[0].displayText == task)
         library.keepHistory = false
         try render(view, "History", 660, 400)
+        try render(view, "HistoryDark", 760, 500, dark: true)
         library.addWorkflow(steps: task)
         library.workflows[0].name = "Calculate"
         precondition(CommandLibrary(defaults: defaults).workflow(named: "calculate") == task)

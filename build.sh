@@ -11,7 +11,7 @@ if [ ! -f "$app/Resources/Tern.icns" ] || [ tools/Icon.swift -nt "$app/Resources
   nice -n 12 swift tools/Icon.swift build/Tern.iconset
   iconutil -c icns build/Tern.iconset -o "$app/Resources/Tern.icns"
 fi
-cp docs/brand/mark.svg "$app/Resources/"
+cp docs/brand/{mark,wordmark}.svg "$app/Resources/"
 # Reuse Freefall’s pinned IANA suffix list without a Python runtime.
 awk '/^aaa / { listing=1; print "let webSuffixes = Set(\"\"\"" }
      /^""".split/ { listing=0; print "\"\"\".split(whereSeparator: { $0.isWhitespace }).map(String.init))" }

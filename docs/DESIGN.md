@@ -1,8 +1,10 @@
 # Tern design system
 
-<img src="images/tern.png" width="96" alt="Mint tern on an ink tile">
+<img src="images/tern.png" width="96" alt="Ink tern on a mint tile">
 
-The bird’s forked tail stays visible at menu size. The [single-color SVG](brand/mark.svg) supplies the strip, window header and [app icon](../tools/Icon.swift). [Compare Tern, Lilt and Cairn](brand/index.html) locally.
+The wing’s diagonal cut repeats in the **T**. Use the [bird](brand/mark.svg) alone for compact controls. On Home, pair it with the [lettering](brand/wordmark.svg) and leave a quarter of the bird’s width between them. Keep the name clear of status text.
+
+[Brand sheet](brand/index.html) · [Adaptive logo](brand/tern.svg) · [Favicon](brand/favicon.svg) · [Mac icon](../tools/Icon.swift)
 
 | Token | Light | Dark |
 | --- | --- | --- |
@@ -13,10 +15,10 @@ The bird’s forked tail stays visible at menu size. The [single-color SVG](bran
 
 [Design.swift](../mac/Design.swift) defines the shared styles. Use SF Rounded for titles (34 and 22 pt) and keycaps (12 pt), SF Pro for labels (13 pt), and monospaced text for workflow steps. Keep 26 pt outer gutters and 12 pt editor corners.
 
-<img src="images/Dark.png" width="620" alt="Dark Home showing the static sound ribbon and microphone">
+<img src="images/Dark.png" width="620" alt="Dark Home with voice and text commands">
 
-- **Home** keeps the mode and Type controls in a fixed footer. The ribbon is static. Only live audio moves the level meter.
-- **History** pairs status symbols with accessible names. **Workflows** reserves the mint button for Run.
+- **Home** pairs Start live with Type a command. Keep the mode and hold-to-talk shortcut in the footer. Show audio levels only while listening.
+- **History** shows the command above its source, outcome and reason. Pair status symbols with text. **Workflows** reserves the mint button for Run.
 - **Voice strip** expands from 158 × 38 to 408 × 48 pt. A stop button remains visible during listening and execution. The strip stays dark over other apps.
 
 <img src="images/Idle.png" width="158" alt="Home, live mode, type and quit">

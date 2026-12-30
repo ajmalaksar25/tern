@@ -42,4 +42,4 @@ Click the bird to open Tern. Choose **Preview actions** for a first try. The def
 
 **Blood** plans direct commands. **Telegram TinyASR** recognizes speech. **Swift** runs the Mac UI and Freefall actions. Apple Intelligence is optional.
 
-[Guide and permissions](docs/GUIDE.md) · [Build without Cargo](docs/GUIDE.md#tinyasr) · [Voice study](docs/STUDY.md) · [Design system](docs/DESIGN.md) · [Brand assets](docs/brand/) · [Measurements](docs/VERIFICATION.md)
+[Guide and permissions](docs/GUIDE.md) · [Skydive and Clicky benchmark](docs/BENCHMARK.md) · [Build without Cargo](docs/GUIDE.md#tinyasr) · [Voice study](docs/STUDY.md) · [Design system](docs/DESIGN.md) · [Brand assets](docs/brand/) · [Measurements](docs/VERIFICATION.md)

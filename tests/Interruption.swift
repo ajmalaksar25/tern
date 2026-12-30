@@ -190,14 +190,16 @@ import FreefallClient
         agent.desk.executor.performOpen = { _,_ in fatalError("Preview had an effect") }
         agent.model.applications = { [installed] }
         var modelCalls = 0
+        var plans = 0
         agent.model.choose = { _, _, names in
+            if names.last == "inspect" { plans += 1; return names[0] }
             modelCalls += 1
             precondition(names.contains("Comet"))
             return "Comet"
         }
         _ = try await agent.run("Open Comet")
         _ = try await agent.run("Type No, I said open comet the browser.")
-        precondition(modelCalls == 0 && events.last!.contains("type \"No, I said open comet the browser.\""))
+        precondition(plans == 1 && modelCalls == 0 && events.last!.contains("type \"No, I said open comet the browser.\""))
         events.removeAll()
         _ = try await agent.workflow("Scroll down then open comment then press Command N\nPress Command F")
         precondition(modelCalls == 1 && events.filter { $0.hasPrefix("scroll ") }.count == 1)
@@ -213,7 +215,8 @@ import FreefallClient
         do { _ = try await controlled.run("Open Comet"); fatalError("timeout") }
         catch let e as Problem { precondition(e.message == "open_timeout") }
         precondition(attempts == 1 && modelCalls == 1)
-        controlled.model.choose = { _, _, _ in
+        controlled.model.choose = { _, _, options in
+            if options.last == "inspect" { return options[0] }
             withUnsafeCurrentTask { $0?.cancel() }
             return "Comet"
         }

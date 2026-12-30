@@ -145,6 +145,20 @@ priv fn app_name(target: str) -> str {
     }
 }
 
+priv fn ordinal(s: str) -> str {
+    for p in ["pick the ", "click the ", "choose the ", "select the ", "open the "] {
+        let suffix = if s.ends_with(" result") { " result" } else { " one" }
+        if s.starts_with(p) && s.ends_with(suffix) && s.len() > p.len()+suffix.len() {
+            let n = s[p.len()..s.len()-suffix.len()].trim()
+            let index: i32 = match n {
+                "first" => 1, "second" => 2, "third" => 3, "fourth" => 4, "fifth" => 5, _ => 0,
+            }
+            if index > 0 { return "@ordinal $index" }
+        }
+    }
+    ""
+}
+
 priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     let t = raw.trim()
     let s = lower(t)
@@ -202,15 +216,8 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     if s == "scroll up" { return "scroll $x $y 0 -360" }
     if s == "scroll left" { return "scroll $x $y -360 0" }
     if s == "scroll right" { return "scroll $x $y 360 0" }
-    for p in ["pick the ", "click the ", "choose the ", "select the ", "open the "] {
-        if s.starts_with(p) && s.ends_with(" one") && s.len() > p.len()+4 {
-            let n = s[p.len()..s.len()-4].trim()
-            let index: i32 = match n {
-                "first" => 1, "second" => 2, "third" => 3, "fourth" => 4, "fifth" => 5, _ => 0,
-            }
-            if index > 0 { return "@ordinal $index" }
-        }
-    }
+    let pick = ordinal(s)
+    if !pick.is_empty() { return pick }
     for p in ["open ", "switch to ", "launch ", "go to ", "navigate to ", "use go to folder to open "] {
         if s.starts_with(p) {
             let target = t[p.len()..s.len()].trim()
@@ -249,6 +256,12 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     for p in ["find ", "search for "] {
         if s.starts_with(p) {
             let target = unquote(t[p.len()..s.len()].trim())
+            if rest.ends_with(" result") || rest.ends_with(" result.") {
+                let follow = if rest.ends_with(".") { rest[0..rest.len()-1].trim() } else { rest.trim() }
+                if !ordinal(follow).is_empty() {
+                    return "@search ${std.json.encode(target)}\n@name click \"Search\""
+                }
+            }
             // A named Search button means the app's own field, not Cmd-F.
             if p == "search for " && (rest.starts_with("press search") || rest.starts_with("click search") || rest.starts_with("press the search button") || rest.starts_with("click the search button")) {
                 return "@search ${std.json.encode(target)}"
@@ -289,10 +302,18 @@ priv fn plan(text: str, x: i32, y: i32) -> str {
     let lines = Vec.new<str>()
     while !t.is_empty() {
         // Strip conversational prefixes per step, before testing for dictation.
-        for prefix in ["alright, ", "do me a favor then. ", "hello, ", "hey, ", "hi, ", "okay, ", "please ", "can you ", "could you ", "would you ", "please "] {
-            if lower(t).starts_with(prefix) { t = t[prefix.len()..t.len()].trim() }
-        }
         let folded = lower(t)
+        while true {
+            let start = t.len()
+            for prefix in ["alright, ", "all right, ", "do me a favor then. ", "hello, ", "hey, ", "hi, ", "okay, ", "now ", "now, ", "here ", "here, ", "please ", "can you ", "could you ", "would you "] {
+                if folded.starts_with(prefix) {
+                    t = t[prefix.len()..t.len()].trim()
+                    folded = lower(t)
+                    break
+                }
+            }
+            if start == t.len() { break }
+        }
         let end = t.len()
         let next = end
         // Dictated content stays literal even when it resembles another instruction.
@@ -312,7 +333,10 @@ priv fn plan(text: str, x: i32, y: i32) -> str {
             }
             next = t.len() - rest.len()
         } else if !literal(folded) {
+            let tab = boundary(folded, ", go to a new tab")
+            if tab < end { end = tab; next = tab + 2 }
             for sep in [" and then ", " then ", " and ", ". ", "\n"] {
+                if sep == " and " && (folded.starts_with("go to a new tab and open ") || folded.starts_with("open a new tab and open ")) { continue }
                 let i = boundary(folded, sep)
                 if i < end { end = i; next = i + sep.len() }
             }

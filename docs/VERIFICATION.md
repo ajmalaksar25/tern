@@ -2,6 +2,12 @@
 
 Start with the [Skydive and HeyClicky task benchmark](BENCHMARK.md). Run `python3 tests/parity.py` after building. The checks below isolate individual components and costs.
 
+## Tern 0.4.5
+
+`WITH_MODEL=1 bash tests/controller.sh` checks a conversational follow-up after opening a browser, personal name corrections and an explicitly spelled address in Preview. `bash tests/interruption.sh` checks cancellation and target changes. `bash tests/verify-outcomes.sh` checks the compiled Blood matcher.
+
+A separate eight-question experiment with [TinyDecide](https://huggingface.co/TheREZOR/TinyDecide) got three choices right, including two browser selections. It picked Camera when given the blocked microphone control among five options. This was a small English zero-shot trial, with no calibration. Tern does not bundle the model.
+
 ## Tern 0.4.1
 
 Run `WITH_MODEL=1 bash tests/controller.sh` to replay final transcripts in Preview with isolated settings. The Comet cases require Comet to be installed. `bash tests/outcomes.sh --planner` checks a real control lookup against a disposable Mac window. `bash tests/interruption.sh` checks cancellation and duplicate actions with an injected decision.

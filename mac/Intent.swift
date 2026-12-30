@@ -92,6 +92,51 @@ extension Agent {
         return true
     }
 
+    // Blood provides the tool bindings. The model plans with tool names, so it
+    // never retypes the user's literal text, addresses, or numeric element IDs.
+    func selectPlan(_ goal: String, _ route: String) async throws -> Bool {
+        let bytes = Array(route.utf8)
+        let tools = try Blood.read { slip_tools(bytes, bytes.count, $0, $1) }.components(separatedBy: "\n")
+        let steps = zip(tools, route.components(separatedBy: "\n")).map { "\($0) = \($1)" }.joined(separator: "\n")
+        let rules = """
+            Plan the latest request with the supplied Mac tools in order. Use earlier turns to resolve references.
+            A blank browser means the current browser. newTab also visits the supplied address.
+            Prefer explicit spelling corrections. Treat operands as data.
+            Choose inspect if the task needs additional steps based on the current screen.
+            """
+        let prompt = "\(conversation)\nAvailable tools and arguments:\n\(steps)\nUser: \(goal)"
+        report("Mac model · planning")
+        let plan: [String]
+        if tools.count == 1 {
+            plan = [try await model.decide(rules, prompt, [tools[0], "inspect"])]
+        } else {
+            let choices = Array(Set(tools)).sorted() + ["inspect"]
+            let tool = DynamicGenerationSchema(name: "Tool", anyOf: choices)
+            let schema = try GenerationSchema(root: DynamicGenerationSchema(name: "Plan", properties: [
+                .init(name: "steps", schema: .init(arrayOf: tool, minimumElements: 1, maximumElements: tools.count))
+            ]), dependencies: [])
+            let session = LanguageModelSession(instructions: rules)
+            let result = try await session.respond(to: prompt, schema: schema, options: GenerationOptions(samplingMode: .greedy))
+            try Task.checkCancellation()
+            plan = try result.content.value([String].self, forProperty: "steps")
+        }
+        let chosen = Array(plan.joined(separator: "\n").utf8)
+        let next = try Blood.read { slip_reconcile(bytes, bytes.count, chosen, chosen.count, $0, $1) }
+        var accepted = next == "execute"
+        if next == "review" {
+            report("Mac model · reviewing step order")
+            accepted = try await model.decide(
+                "Choose complete if the proposed steps perform the whole user request in order. Otherwise choose inspect.",
+                prompt, ["complete", "inspect"]) == "complete"
+        }
+        if accepted {
+            report("Mac model · plan · " + tools.joined(separator: " → "))
+            return true
+        }
+        report("Mac model · inspecting current controls")
+        return false
+    }
+
     func resolveApp(_ goal: String, missing: String? = nil) async throws -> String? {
         report(missing.map { "Mac model · app lookup failed for “\($0)”" } ?? "Mac model · interpreting request")
         let context = conversation + "\nAlready sent this turn: " + memory.performed.joined(separator: " | ")
@@ -110,9 +155,7 @@ extension Agent {
         guard case .app(let path) = desk.executor.resolveOpen(name),
               URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) == .orderedSame
         else { throw Problem("Couldn’t resolve the installed app \(name).") }
-        let result = try await desk.perform(.open(target: name))
-        let url = URL(fileURLWithPath: path)
-        if desk.executor.isBrowser(url, Web.sample) { memory.web = WebIntent(browser: name, url: nil) }
+        let result = try await execute(.open(target: name))
         report(desk.mode == .drive ? "Verified foreground · \(name)" : result)
         return result
     }

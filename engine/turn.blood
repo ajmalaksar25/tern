@@ -1,0 +1,107 @@
+namespace slip
+
+// The host supplies the model and live UI. Blood owns the choice of planning
+// path and binds a selected plan to the original operands.
+priv fn turn_path(route: str) -> str {
+    if route.is_empty() { return "observe" }
+    if !route.contains("\n") {
+        for prefix in ["type ", "press ", "@stop", "@again", "@continue", "@read"] {
+            if route.starts_with(prefix) { return "immediate" }
+        }
+    }
+    "plan"
+}
+
+@export("slip_turn_path")
+pub fn turn_path_ffi(route: [u8], mut dest: [u8]) -> u64 {
+    send(turn_path(std.text.from_utf8_slice(route) ?? ""), mut dest)
+}
+
+// A spoken correction made of separated letters replaces the heard host.
+// Never reconstruct an address from a partial spelling or a different suffix.
+priv fn spelled_host(raw: str) -> str {
+    let s = lower(raw)
+    let at = boundary(s, " spelled ")
+    if at == s.len() { return raw.clone() }
+    let heard = s[0..at].trim()
+    let spelling = s[at+9..s.len()].trim()
+    let dot = spelling.find(".") ?? spelling.len()
+    if dot == spelling.len() || dot == 0 || heard.contains(" ") { return "" }
+    let suffix = spelling[dot..spelling.len()].clone()
+    if !heard.ends_with(suffix) || !spelling.contains("-") { return "" }
+    let host = ""
+    let letters = spelling[0..dot].clone()
+    for letter in letters.split("-") {
+        if letter.len() != 1 { return "" }
+        let c = letter.byte(0)
+        if !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) { return "" }
+        host = "$host$letter"
+    }
+    "$host$suffix"
+}
+
+test "planning paths and spelled destinations" {
+    assert turn_path("press cmd+n") == "immediate"
+    assert turn_path("type \"tab\"") == "immediate"
+    assert turn_path("open \"Safari\"") == "plan"
+    assert turn_path("") == "observe"
+    assert spelled_host("noise.org spelled S-A-M-P-L-E.org") == "sample.org"
+    assert spelled_host("noise.com spelled O-T-H-E-R.org") == ""
+    assert spelled_host("noise.org spelled A-BC.org") == ""
+    assert plan("Open Safari, go to a new tab and open noise.org spelled S-A-M-P-L-E.org.",0,0) == "open \"Safari\"\n@web new [\"\",\"sample.org\"]"
+    assert plan("Open Safari and go to a new tab opening example.org.",0,0) == "open \"Safari\"\n@web new [\"\",\"example.org\"]"
+    assert plan("Type noise.org spelled S-A-M-P-L-E.org.",0,0) == "type \"noise.org spelled S-A-M-P-L-E.org.\""
+}
+
+// Name tools independently of their arguments. The model can plan over these
+// names without re-generating a URL, typed payload or accessibility ID.
+priv fn tool_names(route: str) -> str {
+    let names = Vec.new<str>()
+    for line in route.lines() {
+        let fields = line.split(" ")
+        if fields.len() == 0 { continue }
+        let name = fields[0].clone()
+        if fields.len() > 1 && (name == "@name" || name == "@reference" || name == "@board") {
+            name = fields[1].clone()
+        } else if name == "@web" && fields.len() > 1 {
+            name = if fields[1] == "new" { "newTab" } else { "navigate" }
+        } else if name == "@search" { name = "fillSearch" }
+        else if name == "@ordinal" { name = "chooseResult" }
+        else if name.starts_with("@") { name = name[1..name.len()].clone() }
+        names.push(move name)
+    }
+    std.text.join(names, "\n")
+}
+
+@export("slip_tools")
+pub fn tools_ffi(route: [u8], mut dest: [u8]) -> u64 {
+    send(tool_names(std.text.from_utf8_slice(route) ?? ""), mut dest)
+}
+
+test "bindings survive tool selection" {
+    assert tool_names(plan("Open Safari and open a new tab for example.org",0,0)) == "open\nnewTab"
+    assert tool_names(plan("click that one",0,0)) == "click"
+}
+
+// Reconcile the model's ordered tools with the arguments extracted from
+// speech. A disagreement goes back for review before posting any event.
+priv fn reconcile(route: str, chosen: str) -> str {
+    if chosen == tool_names(route) { return "execute" }
+    for tool in chosen.lines() {
+        if tool == "inspect" { return "observe" }
+    }
+    "review"
+}
+
+@export("slip_reconcile")
+pub fn reconcile_ffi(route: [u8], chosen: [u8], mut dest: [u8]) -> u64 {
+    send(reconcile(std.text.from_utf8_slice(route) ?? "", std.text.from_utf8_slice(chosen) ?? ""), mut dest)
+}
+
+test "never execute an incomplete or reordered plan before review" {
+    let route = plan("Find blue moon and select the second result.",0,0)
+    assert reconcile(route, "fillSearch\nclick\nchooseResult") == "execute"
+    assert reconcile(route, "fillSearch\nchooseResult\nclick") == "review"
+    assert reconcile(route, "chooseResult") == "review"
+    assert reconcile(route, "fillSearch\ninspect") == "observe"
+}

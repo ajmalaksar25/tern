@@ -40,6 +40,6 @@ Click the bird to open Tern. Choose **Preview actions** for a first try. The def
   <img src="docs/images/Workflows.png" width="48%" alt="A saved workflow that opens Calculator and creates a window">
 </p>
 
-**Blood** plans direct commands. **Telegram TinyASR** recognizes speech. **Swift** runs the Mac UI and Freefall actions. Apple Intelligence is optional.
+**Telegram TinyASR** transcribes speech. **Apple Intelligence** plans most requests in Automatic. **Blood** binds and checks the steps. **Swift** runs the Mac UI and Freefall actions. Direct commands work without a model.
 
 [Guide and permissions](docs/GUIDE.md) · [Skydive and Clicky benchmark](docs/BENCHMARK.md) · [Build without Cargo](docs/GUIDE.md#tinyasr) · [Voice study](docs/STUDY.md) · [Design system](docs/DESIGN.md) · [Brand assets](docs/brand/) · [Measurements](docs/VERIFICATION.md)

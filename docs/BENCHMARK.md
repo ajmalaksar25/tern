@@ -4,7 +4,13 @@ Test the union of [Skydive for Mac](https://help.openai.com/en/articles/20001745
 
 **S** draws on the Skydive guide and [launch examples](https://openai.com/index/meet-skydive/). **C** draws on HeyClicky and its [Mac changelog through 1.1.7](https://www.hiclicky.com/changelog). **Both** covers overlapping capabilities. These labels identify why we test a task, never a claim that either competitor passed the specific prompt. The [old public Clicky source](https://github.com/farzaa/clicky) predates the commercial app.
 
-**First run · 30 December 2026 · Tern 0.4.4 · macOS 27.3**
+**Tern 0.4.5 · 30 December 2026 · macOS 27.3**
+
+11/11 local checks passed. The meeting status now reads “On” after the click. The search changed from invoice to travel and opened travel result 1. The 61 desktop scenarios still need full trials.
+
+**Google Meet spot check** — In a private call with browser microphone access denied, the previous guide pointed outside the meeting. The revised engine selected Meet’s microphone problem button twice after the toolbar settled. One attempt stopped when the toolbar moved. The numbered marker appeared beside the button. No audio was enabled. This covers guidance with a blocked microphone. A permitted microphone, hidden toolbar, Teams and Zoom remain unverified.
+
+**First run · Tern 0.4.4**
 
 9 of 11 automated checks passed. 61 more scenarios need desktop trials. No head-to-head results yet.
 

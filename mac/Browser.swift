@@ -191,8 +191,15 @@ extension Agent {
         } else {
             let url = Web.link(op.second)
             guard op.second.isEmpty || url != nil else { throw Problem("What’s the full website address?") }
-            let remembered = op.action == "new" && op.first.isEmpty ? memory.web?.browser : nil
-            intent = WebIntent(browser: remembered ?? op.first, url: url)
+            var browser = op.first
+            if browser.isEmpty, op.action == "new", executor.targetApp == nil {
+                browser = memory.browser ?? ""
+                // An explicit focus change to another browser takes precedence.
+                if desk.mode == .drive, let front = executor.frontApp(), executor.isBrowser(front, Web.sample) {
+                    browser = front.deletingPathExtension().lastPathComponent
+                }
+            }
+            intent = WebIntent(browser: browser, url: url)
         }
         memory.web = intent
         let target = try desk.browserTarget(intent.browser)
@@ -202,6 +209,7 @@ extension Agent {
         guard let bundle = Bundle(url: target)?.bundleIdentifier else { throw Problem("No browser identity") }
         if let requested = executor.targetApp, ![name,bundle].contains(where: { $0.caseInsensitiveCompare(requested) == .orderedSame }),
            Apps.find(requested)?.bundleIdentifier != bundle { throw Problem("Different browser requested for this target") }
+        memory.browser = name
         if op.action == "window" {
             if desk.mode == .dryRun { return "Would switch to an existing \(name) window" }
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first,

@@ -9,6 +9,13 @@ priv fn web(raw: str) -> str {
     let text = raw.trim()
     let s = lower(text)
     let browser = ""
+    for suffix in [", please", " please"] {
+        if s.ends_with(suffix) {
+            text = text[0..text.len()-suffix.len()].trim()
+            s = lower(text)
+            break
+        }
+    }
     if s == "use this tab" || s == "open the existing tab" || s == "use the current tab" {
         return operation("web", "manual", "", "")
     }
@@ -48,16 +55,18 @@ priv fn web(raw: str) -> str {
         text = text[0..at].trim()
         s = lower(text)
     }
-    for p in ["open a new tab", "open new tab", "open a tab", "new tab"] {
+    for p in ["open a new tab", "open new tab", "open a tab", "go to a new tab", "new tab"] {
         if s == p && (!browser.is_empty() || mode != "visit" || p != "new tab") {
             return operation("web", "new", browser, "")
         }
         if s.starts_with("$p ") {
             let dest = text[p.len()..text.len()].trim()
-            for filler in ["here ", "called ", "for ", "to ", "with ", "at "] {
+            for filler in ["here ", "and open ", "opening ", "called ", "for ", "to ", "with ", "at "] {
                 if lower(dest).starts_with(filler) { dest = dest[filler.len()..dest.len()].trim() }
             }
-            return operation("web", "new", browser, dest)
+            let address = spelled_host(dest)
+            if address.is_empty() { return "" }
+            return operation("web", "new", browser, address)
         }
     }
     for p in ["open ", "go to ", "visit ", "navigate to ", "check for my website, ", "check the website ", "check ", "show me "] {
@@ -151,4 +160,12 @@ test "resolve browser names against installed apps only" {
     assert browser_name("Safori", "Safari\nSafiri") == "?"
     assert browser_name("Safori", "Safari\nSafori") == "Safori"
     assert browser_name("Notes", "Safari\nFirefox") == ""
+}
+
+test "follow-up phrasing respects the command boundary" {
+    assert plan("Alright, now here open a new tab.",0,0) == operation("web","new","","")
+    assert plan("Now, could you please open a new tab here, please?",0,0) == operation("web","new","","")
+    assert plan("Here, now open a new tab in Safari",0,0) == operation("web","new","Safari","")
+    assert plan("Type Alright, now here open a new tab.",0,0) == "type \"Alright, now here open a new tab.\""
+    assert plan("Don't open a new tab",0,0) == ""
 }

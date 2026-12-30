@@ -99,7 +99,7 @@ The first build downloads pinned sources, Blood and verified model files. The in
 
 ## Limits
 
-**Direct commands only** skips Apple Intelligence. In **Automatic**, exact commands run directly. The Mac model interprets other goals, resolves missed app and control names, and reviews foreground launches it chose. **Show last result** shows the model’s choices. A failed lookup can be retried without repeating completed actions. Visual questions need macOS 27 and a compatible model. Custom controls and background windows vary by app.
+**Direct commands only** skips Apple Intelligence. In **Automatic**, the Mac model plans most requests when available. Blood matches tools to your words and checks step order before execution. Stop, single shortcuts and literal dictation stay immediate. Without the model, direct commands still work. **Show last result** shows the model’s choices. A failed lookup can be retried without repeating completed actions. Visual questions need macOS 27 and a compatible model. Custom controls and background windows vary by app.
 
 [Skydive](https://openai.com/index/meet-skydive/) inspired the interaction. Tern handles discrete turns and keeps short session context. It lacks continuous video reasoning, full-duplex conversation and Freefall’s Python confirmation layer. A model can misread screen text or report success early. Check important results.
 

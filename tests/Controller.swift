@@ -59,6 +59,33 @@ extension MenuController {
         await typed("Type one set")
         precondition(menu.lastOutput.contains("type \"one set\""))
         print("Spoken correction persisted and typed literals stayed intact")
+        menu.stop()
+        await typed("Open Safari")
+        precondition(menu.memory.browser == "Safari")
+        await typed("Scroll down")
+        menu.spoken("Now, can you open a new tab here, please?")
+        _ = await menu.worker?.value
+        precondition(menu.lastOutput.contains("Safari · New tab"), menu.lastOutput)
+        await typed("Open Calculator")
+        precondition(menu.memory.browser == nil)
+        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.perplexity.comet") != nil {
+            defaults.set(["comment": "Comet"], forKey: AppNames.preference)
+            let live = MenuController()
+            live.liveMenu = NSMenuItem()
+            live.library.mode = .dryRun
+            live.library.directOnly = true
+            live.live = true
+            live.spoken("Can you open comment?")
+            _ = await live.worker?.value
+            precondition(live.memory.browser == "Comet", live.lastOutput)
+            live.spoken("Alright, now here open a new tab.")
+            _ = await live.worker?.value
+            precondition(live.lastOutput.contains("Comet · New tab"), live.lastOutput)
+            print("Live alias → conversational follow-up:", live.lastOutput)
+            live.stop()
+            precondition(live.memory.browser == nil)
+            defaults.removeObject(forKey: AppNames.preference)
+        }
         if ProcessInfo.processInfo.environment["WITH_MODEL"] == "1" {
             menu.stop()
             menu.library.directOnly = false
@@ -75,6 +102,9 @@ extension MenuController {
                 precondition(pick == nil, "Mistook \(task) for a launch")
             }
             print("Screen and compound goals stayed with the action planner")
+            let spelled = await replay("Open Safari, go to a new tab and open noise.org spelled S-A-M-P-L-E.org.")
+            precondition(spelled.contains("Mac model · plan") && spelled.contains("Safari · New tab https://sample.org") && !spelled.contains("https://noise.org"), spelled)
+            menu.stop()
             let missing = await replay("Open AbsentFixture")
             precondition(missing.contains("Which installed app"))
             menu.stop()

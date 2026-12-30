@@ -24,9 +24,11 @@ import SwiftUI
     }
 
     var activity = "Ready"
+    fileprivate var grants = Set<OnboardingPermission>()
+    fileprivate var pendingPermission: OnboardingPermission?
+    fileprivate var permissionNote = ""
     var onRun: ((String, Bool) -> Void)?
     var onSettings: (() -> Void)?
-    var onPermissions: (() -> Void)?
     var onType: (() -> Void)?
     var onEdit: ((String) -> Void)?
     var onLive: (() -> Void)?
@@ -226,6 +228,9 @@ import SwiftUI
     func installMenu() {
         guard NSApp.mainMenu == nil else { return }
         let main = NSMenu()
+        let app = NSMenu(title: "Tern")
+        app.addItem(withTitle: "Quit Tern", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(withTitle: "Tern", action: nil, keyEquivalent: "").submenu = app
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
@@ -264,8 +269,8 @@ private struct LibraryView: View {
             .frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {
                 HStack(spacing: 6) {
-                    Circle().fill(Color.accentInk).frame(width: 7, height: 7)
-                    Text("Tern · \(library.activity)").font(TernDesign.label)
+                    TernMark().frame(width: 19, height: 19).foregroundStyle(Color.accentInk).accessibilityHidden(true)
+                    Text(library.activity).font(TernDesign.label)
                 }.padding(.leading, 20).accessibilityElement(children: .combine)
             }
             .overlay(alignment: .trailing) {
@@ -288,6 +293,7 @@ private struct LibraryView: View {
                 switch library.section {
                 case "Workflows": WorkflowsView(library: library)
                 case "Settings": SettingsView(library: library)
+                case "Permissions": PermissionsView(library: library)
                 case "Dictionary": DictionaryView(library: library)
                 case "History": HistoryView(library: library)
                 default: HomeView(library: library)
@@ -357,9 +363,7 @@ private struct HomeView: View {
         VStack(spacing: 0) {
             if !AXPermission.trusted && (library.mode == .drive || library.mode == .background) {
                 Button {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    library.section = "Permissions"
                 } label: {
                     Label("Enable Accessibility to control apps", systemImage: "hand.raised")
                 }.buttonStyle(.link)
@@ -603,6 +607,7 @@ private struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             Header(title: "Settings") {
+                Button("Permissions") { library.section = "Permissions" }
                 Button("Dictionary") { library.section = "Dictionary" }
             }
             Form {
@@ -656,17 +661,150 @@ private struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Section("Permissions") {
-                    LabeledContent("Accessibility", value: AXPermission.trusted ? "Allowed" : "Needed for control")
-                    LabeledContent("Microphone", value: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? "Allowed" : "Needed for voice")
-                    LabeledContent("Input Monitoring", value: CGPreflightListenEventAccess() ? "Allowed" : "Needed for takeover")
-                    LabeledContent("Screen Recording", value: CGPreflightScreenCaptureAccess() ? "Allowed" : "Needed for vision")
-                    Button("Set Up Permissions…") { library.onPermissions?() }
-                }
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
         }
+    }
+}
+
+private extension OnboardingPermission {
+    var info: (name: String, purpose: String, icon: String, pane: String) {
+        switch self {
+        case .accessibility: ("Accessibility", "Control apps and type for you", "hand.tap", "Accessibility")
+        case .microphone: ("Microphone", "Listen while you talk or use Live", "mic", "Microphone")
+        case .inputMonitoring: ("Input Monitoring", "Stop when you take over", "keyboard", "ListenEvent")
+        case .screenRecording: ("Screen Recording", "Read text and find controls on screen", "macwindow", "ScreenCapture")
+        }
+    }
+
+    var allowed: Bool {
+        switch self {
+        case .accessibility: AXPermission.trusted
+        case .microphone: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        case .inputMonitoring: CGPreflightListenEventAccess()
+        case .screenRecording: CGPreflightScreenCaptureAccess()
+        }
+    }
+
+    @MainActor func request() {
+        switch self {
+        case .accessibility: _ = AXPermission.check(prompt: true)
+        case .inputMonitoring: UserInputTap.ensureListenAccess()
+        case .screenRecording: _ = CGRequestScreenCaptureAccess()
+        case .microphone: break // Uses the async audio prompt.
+        }
+    }
+}
+
+private struct PermissionsView: View {
+    let library: CommandLibrary
+
+    private func refresh() {
+        library.grants = Set(OnboardingPermission.allCases.filter(\.allowed))
+    }
+
+    private var footer: String {
+        let page = ControlPermission.page()
+        return page == "Accessibility" ? "Reopen Tern if a change hasn’t taken effect."
+            : "On this Mac, Accessibility opens “\(page)”."
+    }
+
+    private func alertApp() -> NSRunningApplication? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        guard let pid = PermissionAlertWindow.pid(in: windows as? [[String: Any]] ?? []) else { return nil }
+        return NSRunningApplication(processIdentifier: pid)
+    }
+
+    private func openSettings(_ permission: OnboardingPermission) {
+        library.permissionNote = ""
+        let info = permission.info
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(info.pane)")!
+        if !NSWorkspace.shared.open(url) {
+            let page = permission == .accessibility ? ControlPermission.page() : info.name
+            library.permissionNote = "Open System Settings → Privacy & Security → \(page)."
+        }
+    }
+
+    private func request(_ permission: OnboardingPermission) async {
+        defer { library.pendingPermission = nil; refresh() }
+        library.permissionNote = ""
+        if permission == .microphone {
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+            } else {
+                openSettings(permission)
+            }
+            return
+        }
+        let outcome = await PermissionAsk.ask(
+            alreadyAllowed: permission.allowed,
+            bringOpenAlertForward: {
+                guard let app = alertApp() else { return false }
+                NSApp.yieldActivation(to: app)
+                app.activate()
+                return true
+            },
+            request: { permission.request() },
+            wait: { try await Task.sleep(for: PermissionAsk.alertWait) },
+            alertShown: { alertApp() != nil || !NSApp.isActive },
+            alertOpen: { alertApp() != nil },
+            settingsInFront: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences" },
+            poll: { try await Task.sleep(for: .milliseconds(500)) },
+            openSettings: { openSettings(permission) })
+        if outcome == .answerOpenAlertFirst { library.permissionNote = "Answer the open macOS prompt, then try again." }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Header(title: "Mac permissions") {
+                Button("Back to Settings") { library.section = "Settings" }
+            }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(OnboardingPermission.allCases, id: \.self) { permission in
+                        let info = permission.info
+                        let allowed = library.grants.contains(permission)
+                        if permission != OnboardingPermission.allCases.first { Divider() }
+                        HStack(spacing: 12) {
+                            Image(systemName: info.icon).font(.system(size: 17)).frame(width: 24).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(info.name).font(TernDesign.label)
+                                Text(info.purpose).font(.callout).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if allowed {
+                                Label("Allowed", systemImage: "checkmark").foregroundStyle(Color.accentInk)
+                            } else if library.pendingPermission == permission {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button("Request") { library.pendingPermission = permission }
+                                    .buttonStyle(.link)
+                                    .disabled(library.pendingPermission != nil)
+                                    .accessibilityLabel("Request \(info.name) access")
+                            }
+                            Button { openSettings(permission) } label: {
+                                HStack(spacing: 6) {
+                                    Text("Settings")
+                                    Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                                }
+                            }
+                            .buttonStyle(TernButton(kind: .surface))
+                            .accessibilityLabel("Open \(info.name) settings")
+                            .help("Open \(permission == .accessibility ? ControlPermission.page() : info.name) in System Settings")
+                        }
+                        .frame(minHeight: 46)
+                    }
+                    Text(library.permissionNote.isEmpty ? footer : library.permissionNote)
+                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 10)
+                }
+                .padding(.horizontal, TernDesign.gutter)
+            }
+        }
+        .onAppear { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+        .task(id: library.pendingPermission) { if let pending = library.pendingPermission { await request(pending) } }
     }
 }
 

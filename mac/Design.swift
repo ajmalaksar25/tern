@@ -22,6 +22,19 @@ enum TernDesign {
     static let idleStrip = CGSize(width: 158, height: 38)
 }
 
+struct TernMark: View {
+    private static let image = Bundle.main.url(forResource: "mark", withExtension: "svg")
+        .flatMap { NSImage(contentsOf: $0) }
+
+    var body: some View {
+        if let image = Self.image {
+            Image(nsImage: image).renderingMode(.template).resizable()
+        } else {
+            Image(systemName: "bird.fill").resizable().scaledToFit()
+        }
+    }
+}
+
 extension Color {
     init(rgb: Int) {
         self.init(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,

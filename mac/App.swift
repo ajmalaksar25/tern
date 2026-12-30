@@ -161,7 +161,7 @@ import Carbon
         }
         menu.addItem(.separator())
         add("Permissions…", #selector(permissions))
-        add("Quit Tern", #selector(quit))
+        add("Quit Tern", #selector(NSApplication.terminate(_:))).target = NSApp
         tap.agentBusy = { [weak self] in self?.worker != nil }
         tap.onDecision = { [weak self] decision, event in
             if decision == .interrupt && event.kind == .flagsChanged {
@@ -212,7 +212,6 @@ import Carbon
             self?.typeCommand()
         }
         library.onSettings = { [weak self] in self?.registerShortcuts() }
-        library.onPermissions = { [weak self] in self?.permissions() }
         hud.toggle = { [weak self] in self?.toggleLive() }
         hud.type = { [weak self] in self?.typeCommand() }
         hud.library = { [weak self] in self?.home() }
@@ -302,19 +301,7 @@ import Carbon
         alert.informativeText = lastOutput
         alert.runModal()
     }
-    @objc private func permissions() {
-        let alert = NSAlert()
-        alert.messageText = "Mac permissions"
-        alert.informativeText = "Choose a permission to set up. Accessibility controls apps. Input Monitoring detects takeover. Screen Recording enables visual text recognition. Voice listens while you hold the talk shortcut or until you end live mode. Reopen after changing permissions."
-        for title in ["Accessibility", "Microphone", "Input Monitoring", "Screen Recording", "Cancel"] { alert.addButton(withTitle: title) }
-        switch alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue {
-        case 0: _ = AXPermission.check(prompt: true)
-        case 1: AVCaptureDevice.requestAccess(for: .audio) { _ in }
-        case 2: _ = UserInputTap.ensureListenAccess()
-        case 3: _ = CGRequestScreenCaptureAccess()
-        default: break
-        }
-    }
+    @objc private func permissions() { openLibrary("Permissions") }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         home()
         return false
@@ -565,5 +552,5 @@ import Carbon
         hud.update(.idle)
         show("Hold \(library.modifiers)Space to talk")
     }
-    @objc private func quit() { stop(); NSApp.terminate(nil) }
+    func applicationWillTerminate(_ notification: Notification) { stop() }
 }

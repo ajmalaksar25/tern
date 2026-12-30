@@ -2,7 +2,7 @@
 
 <img src="images/tern.png" width="96" alt="Mint tern on an ink tile">
 
-The bird’s forked tail stays visible at menu size. The [single-color SVG](brand/mark.svg) supplies both the menu template and the [app icon](../tools/Icon.swift). [Compare Tern, Lilt and Cairn](brand/index.html) locally.
+The bird’s forked tail stays visible at menu size. The [single-color SVG](brand/mark.svg) supplies the strip, window header and [app icon](../tools/Icon.swift). [Compare Tern, Lilt and Cairn](brand/index.html) locally.
 
 | Token | Light | Dark |
 | --- | --- | --- |
@@ -17,9 +17,9 @@ The bird’s forked tail stays visible at menu size. The [single-color SVG](bran
 
 - **Home** keeps the mode and Type controls in a fixed footer. The ribbon is static. Only live audio moves the level meter.
 - **History** pairs status symbols with accessible names. **Workflows** reserves the mint button for Run.
-- **Voice strip** expands from 128 × 38 to 408 × 48 pt. A stop button remains visible during listening and execution. The strip stays dark over other apps.
+- **Voice strip** expands from 158 × 38 to 408 × 48 pt. A stop button remains visible during listening and execution. The strip stays dark over other apps.
 
-<img src="images/Idle.png" width="128" alt="Idle controls">
+<img src="images/Idle.png" width="158" alt="Home, live mode, type and quit">
 
 <img src="images/Listening.png" width="408" alt="Listening with microphone level">
 

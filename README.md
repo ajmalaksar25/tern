@@ -26,7 +26,11 @@ cd tern
 open build/Tern.app
 ```
 
-Click the bird in the menu bar → **Open Tern**. Choose **Preview actions** for a first try. The default **Control Mac** mode sends real input.
+Rebuilding often? [Set up local signing](docs/GUIDE.md#keeping-permissions-across-builds) before the first build to keep a consistent app identity.
+
+<img src="docs/images/Idle.png" width="158" alt="Home, live mode, type and quit">
+
+Click the bird to open Tern. Choose **Preview actions** for a first try. The default **Control Mac** mode sends real input.
 
 | Hold to talk | Toggle live | Type | Stop |
 | :---: | :---: | :---: | :---: |

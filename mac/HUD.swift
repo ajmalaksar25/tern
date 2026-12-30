@@ -22,6 +22,7 @@ final class VoicePanel: NSPanel {
     var library: (() -> Void)?
     var cancel: (() -> Void)?
     var details: (() -> Void)?
+    fileprivate var hovered: String?
     var visibleAtRest = true
     var statusChanged: ((Phase, Bool) -> Void)?
     @ObservationIgnored private var reset: Task<Void, Never>?
@@ -130,26 +131,34 @@ struct VoiceStrip: View {
     private var active: Bool { hud.phase == .listening || hud.phase == .working || hud.live }
     private let mint = TernDesign.mint
 
-    private func control(_ icon: String, _ label: String, _ action: (() -> Void)?) -> some View {
+    private func control(_ icon: String?, _ label: String, _ action: (() -> Void)?) -> some View {
         Button { action?() } label: {
-            Image(systemName: icon).font(.system(size: 15, weight: .medium))
-                .frame(width: 30, height: 30).contentShape(.circle)
+            Group {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 15, weight: .medium))
+                } else {
+                    TernMark().frame(width: 21, height: 21)
+                }
+            }
+            .frame(width: 30, height: 30).contentShape(.circle)
+            .background(.white.opacity(hud.hovered == label ? 0.12 : 0), in: Circle())
         }
         .buttonStyle(.plain).help(label).accessibilityLabel(label)
+        .onHover { inside in
+            if inside { hud.hovered = label } else if hud.hovered == label { hud.hovered = nil }
+        }
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: idle ? 4 : 6) {
             if idle {
-                Button { hud.library?() } label: {
-                    HStack(spacing: 5) {
-                        Circle().fill(mint).frame(width: 6, height: 6)
-                        Text("Tern").font(.system(size: 13, weight: .semibold, design: .rounded))
-                    }.padding(.horizontal, 6).frame(height: 30).contentShape(.rect)
-                }.buttonStyle(.plain).accessibilityLabel("Open Tern").help("Tern is ready")
+                control(nil, "Open Tern", hud.library).foregroundStyle(mint)
                 Divider().frame(height: 14).overlay(.white.opacity(0.14))
-                control("waveform", "Start live mode", hud.toggle).foregroundStyle(mint)
+                control("waveform", "Start live mode", hud.toggle)
                 control("keyboard", "Type a command", hud.type)
+                Divider().frame(height: 14).overlay(.white.opacity(0.14))
+                control("power", "Quit Tern", { NSApp.terminate(nil) })
+                    .foregroundStyle(.white.opacity(0.78))
 
             } else {
                 if hud.phase == .listening {

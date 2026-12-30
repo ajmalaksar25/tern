@@ -27,7 +27,7 @@ cp mac/Info.plist "$app/"
 cp models/en.tzf models/vad.onnx .deps/THIRD-PARTY-NOTICES.md .deps/UNICODE-LICENSE.txt FREEFALL-LICENSE "$app/Resources/"
 cp .deps/LICENSE "$app/Resources/BLOOD-LICENSE"
 cp .deps/asr/LICENSE "$app/Resources/TINYASR-LICENSE"
-codesign --force --sign - --identifier local.slipstream.agent build/Tern.app
+bash tools/sign.sh build/Tern.app
 if [ -L build/slip ]; then unlink build/slip; fi
 cat > build/tern <<'LAUNCH'
 #!/bin/sh

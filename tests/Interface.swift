@@ -23,6 +23,12 @@
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let library = CommandLibrary(defaults: defaults)
+        library.installMenu()
+        let items = NSApp.mainMenu!.items.flatMap { $0.submenu?.items ?? [] }
+        precondition(items.contains { $0.keyEquivalent == "q" && $0.action == #selector(NSApplication.terminate(_:)) })
+        precondition(items.contains { $0.keyEquivalent == "w" && $0.action == #selector(NSWindow.performClose(_:)) })
+        precondition(Set(OnboardingPermission.allCases.map { $0.info.pane }) ==
+                     ["Accessibility", "ScreenCapture", "Microphone", "ListenEvent"])
         precondition(library.learn("When I say one set, I mean WhatsApp.") != nil)
         precondition(CommandLibrary(defaults: defaults).vocabulary.apply("Open one set") == "Open WhatsApp")
         precondition(library.learn("Type when I say X I mean Y") == nil)
@@ -66,6 +72,9 @@
         library.shortcutIndex = 1
         precondition(CommandLibrary(defaults: defaults).modifiers == "⌘⌥")
         try render(view, "Settings", 760, 500)
+        library.section = "Permissions"
+        try render(view, "Permissions", 660, 400, dark: true)
+        try render(view, "PermissionsLight", 760, 500)
         try testVocabulary()
         library.section = "Dictionary"
         library.phrase = "sky right"
@@ -74,7 +83,7 @@
         precondition(CommandLibrary(defaults: defaults).vocabulary.apply("Launch sky right") == "Launch SkyWrite")
         try render(view, "Dictionary", 660, 400)
         let hud = VoiceHUD()
-        try render(VoiceStrip(hud: hud), "Idle", Int(TernDesign.idleStrip.width), 38)
+        try render(VoiceStrip(hud: hud), "Idle", Int(TernDesign.idleStrip.width), Int(TernDesign.idleStrip.height))
         hud.phase = .listening
         hud.live = true
         hud.title = "Open Calculator, then press Command N"

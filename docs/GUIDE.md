@@ -1,12 +1,18 @@
 # Using Tern
 
-Open the bird menu → **Permissions…**. Grant Accessibility for actions, Microphone for voice, Input Monitoring for takeover and Screen Recording for OCR or vision. Reopen Tern after changing permissions. Local builds are ad hoc signed. macOS can prompt again after a rebuild.
+Open **Settings → Permissions** in Tern. **Request** asks macOS for access. Each **Settings ↗** button opens its privacy pane, even if you already answered. If Tern isn’t listed, click **Request** first. Reopen Tern if a change hasn’t taken effect.
+
+## Keeping permissions across builds
+
+Run `./tools/local-signing.sh` once before `./build.sh` to opt in. It creates a local code-signing identity in your login keychain. The build stores only its certificate fingerprint in Application Support. To use an existing identity, set `TERN_SIGN_ID` instead. Unconfigured builds use ad hoc signing.
+
+After switching identities, macOS may show an old grant. If a switch is already on but access is missing, switch Tern off and on again, then quit and reopen it.
 
 ## Controls
 
-<img src="images/Idle.png" alt="Live, type and Home controls" width="128">
+<img src="images/Idle.png" alt="Home, live mode, type and quit" width="158">
 
-The floating strip opens live mode, text entry and Home. Hide it from the bird menu. Change shortcut modifiers in Settings.
+Click the bird for Home, the waveform for Live, the keyboard to type, or the power button to quit Tern. **⌘W** closes the window. **⌘Q** quits while Tern has focus. Hide the strip from the menu bar.
 
 - Hold **⌃⌥ Space** and release to submit one request.
 - Press **⌃⌥ L** to listen across turns. Pause between commands. A new partial transcript interrupts current work. Say “Stop listening” to end the session.

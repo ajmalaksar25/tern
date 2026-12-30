@@ -45,7 +45,7 @@ import SwiftUI
     var accurate: Bool { didSet { setting(accurate, "accurate") } }
     var directOnly: Bool { didSet { setting(directOnly, "directOnly") } }
 
-    fileprivate var aliases: [String: String] {
+    fileprivate(set) var aliases: [String: String] {
         didSet { defaults.set(aliases, forKey: AppNames.preference) }
     }
     fileprivate var terms: [String: String] {
@@ -462,7 +462,7 @@ private struct HistoryView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize()
-            if entry.outcome == "Failed" && entry.workflow != true {
+            if ["Failed", "Needs clarification"].contains(entry.outcome) && entry.workflow != true {
                 Button("Edit") { library.onEdit?(entry.text) }
                     .buttonStyle(.borderless)
             }
@@ -498,6 +498,7 @@ private struct HistoryView: View {
     private func symbol(_ outcome: String) -> String {
         switch outcome {
         case "Completed": "checkmark.circle"
+        case "Needs clarification": "questionmark.circle"
         case "Failed": "exclamationmark.triangle"
         case "Previewed": "eye"
         default: "stop.circle"
@@ -624,7 +625,7 @@ private struct SettingsView: View {
                         Text("Automatic").tag(false)
                         Text("Direct commands only").tag(true)
                     }
-                    .help("Automatic uses the local model when direct commands don’t match.")
+                    .help("Automatic uses the Mac model for intent, planning and recovery. Exact commands run directly.")
                 }
                 Section("App name corrections") {
                     ForEach(library.aliases.keys.sorted(), id: \.self) { key in

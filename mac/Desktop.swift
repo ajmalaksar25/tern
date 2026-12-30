@@ -7,7 +7,9 @@ import Vision
 
 struct Problem: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    enum Lookup { case application(String), control(String, String) }
+    let lookup: Lookup?
+    init(_ message: String, lookup: Lookup? = nil) { self.message = message; self.lookup = lookup }
     var errorDescription: String? { message }
 }
 
@@ -305,14 +307,14 @@ final class Desktop {
             return try targetLine(op, index)
         }
         guard executor.targetApp == nil, mode != .background, CGPreflightScreenCaptureAccess() else {
-            throw Problem("No visible control named \(label)")
+            throw Problem("No visible control named \(label)", lookup: .control(op, label))
         }
         let d = map.display
         let r = CGRect(x: d.x, y: d.y, width: d.widthPt, height: d.heightPt)
         let words = try Screen.read(await Screen.capture(r), in: r)
         let hits = words.filter { $0.0.localizedCaseInsensitiveCompare(label) == .orderedSame }
         guard hits.count == 1, let hit = hits.first, let pt = map.toShot(hit.1.midX,hit.1.midY),
-              screen.pid == executor.elementApp() else { throw Problem("No unique visible label for \(label)") }
+              screen.pid == executor.elementApp() else { throw Problem("No unique visible label for \(label)", lookup: hits.isEmpty ? .control(op, label) : nil) }
         if op == "right" { return "click \(pt.x) \(pt.y) right" }
         if ["highlight","circle","box","ellipse","underline","arrow","label"].contains(op) {
             return try mark(op, hit.1, label)
@@ -409,12 +411,28 @@ final class Desktop {
                 destination = "Telegram Web"
                 result = executor.execute(.open(target: "https://web.telegram.org/"), mapping: map)
             default:
-                throw Problem("Couldn’t find “\(target)”. Check the name or add an app correction in Settings.")
+                throw Problem("Couldn’t find “\(target)”. Check the name or add an app correction in Settings.", lookup: .application(target))
             }
         }
         _ = try check(result)
         if mode == .dryRun { return "Would open \(destination)" }
-        if mode == .drive, let app = result.observed["opened_app"],
+        if mode == .drive, result.observed["open"] == "app", let bundle = executor.openedApp {
+            // The launch callback can arrive before the app appears in the
+            // workspace. Check the actual bundle before any following keys.
+            let expected = bundle.resolvingSymlinksInPath().standardizedFileURL
+            let deadline = ContinuousClock.now + .seconds(3)
+            var activated = false
+            while Apps.frontmost?.bundleURL?.resolvingSymlinksInPath().standardizedFileURL != expected {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else {
+                    throw Problem("Couldn’t verify \(destination) in front. No keys sent.")
+                }
+                if !activated, let app = NSWorkspace.shared.runningApplications.first(where: {
+                    $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == expected
+                }) { activated = app.activate() }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        } else if mode == .drive, let app = result.observed["opened_app"],
            Apps.frontmost?.localizedName != app {
             guard let opened = Apps.find(app), opened.activate() else { throw Problem("Could not bring \(app) forward") }
             let deadline = ContinuousClock.now + .seconds(3)

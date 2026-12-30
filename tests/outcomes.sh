@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build/outcomes
 nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -parse-as-library \
   -I build -I .deps/asr/include -import-objc-header mac/Bridge.h \
-  mac/{Agent,AppNames,Browser,Design,HUD,Board,Folders,Desktop}.swift build/Suffixes.swift tests/Outcomes.swift \
+  mac/{Agent,Intent,AppNames,Browser,Design,HUD,Board,Folders,Desktop}.swift build/Suffixes.swift tests/Outcomes.swift \
   build/Freefall{Core,Client}.o build/libslip.a -o build/outcomes/check
 fixture_source=.deps/freefall/app/Sources/FixtureApp/main.swift
 # Stage Manager can move an inactive fixture offscreen during capture.

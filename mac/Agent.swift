@@ -148,7 +148,8 @@ final class Agent {
     var memory = SessionMemory() { didSet { onProgress?(memory) } }
     var onProgress: ((SessionMemory) -> Void)?
     var unverified = false
-    private var conversation = ""
+    var model = IntentModel()
+    private(set) var conversation = ""
     var listening = false
     init(mode: InputMode, target: String?, previous: String = "", report: @escaping (String) -> Void) {
         desk = Desktop(mode, target)
@@ -256,6 +257,7 @@ final class Agent {
             }
             if step == "@read" { result = desk.observe(); sent(step); report(result); continue }
             let line: String
+            var resolvedApp: String?
             if step.hasPrefix("@reference ") || step.hasPrefix("@current ") || step.hasPrefix("@ordinal ") {
                 _ = desk.observe()
                 let arg = String(step.drop(while: { $0 != " " }).dropFirst())
@@ -269,9 +271,10 @@ final class Agent {
                 let id = try Blood.match("Search TextField", desk.screen.labels)
                 guard Int(id) != nil else { throw Problem("Could not identify a unique Search field") }
                 line = "type #\(id) \(step.dropFirst(8))"
-            } else {
-                line = step.hasPrefix("@name ") ? try await desk.named(step) : step
-            }
+            } else if step.hasPrefix("@name ") && !raw {
+                do { line = try await desk.named(step) }
+                catch let failure as Problem { line = try await resolveControl(failure) }
+            } else { line = step }
             let command = try desk.parse(line, correctNames: !raw)
             if command.element != nil && desk.screen.entries.isEmpty { _ = desk.observe() }
             let referenced = command.element.flatMap { desk.screen.reference($0) } ?? (step.hasPrefix("@name ") ? desk.namedReference : nil)
@@ -281,11 +284,19 @@ final class Agent {
                 // Display responses during live mode to keep them out of the microphone.
                 result = text
             } else {
-                result = try await desk.perform(command)
+                do { result = try await desk.perform(command) }
+                catch let failure as Problem {
+                    guard !raw, canPlan, case .application(let missing) = failure.lookup,
+                          !missing.contains("/"), !missing.contains(":"),
+                          let choice = try await resolveApp(goal, missing: missing) else { throw failure }
+                    result = try await launch(choice)
+                    resolvedApp = choice
+                }
             }
             if let referenced { memory.target = referenced }
             if command.isShow && line.hasPrefix("step ") { desk.stepNumber += 1 }
-            sent(step)
+            sent(step, as: resolvedApp.map { "open \($0)" })
+            if let resolvedApp { try await reviewLaunch(resolvedApp) }
             if command.isMutating && command.verb != "open" { unverified = true }
             report("\(line)  ·  \(result)")
             if case .done = command { break }
@@ -297,9 +308,9 @@ final class Agent {
         return result
     }
 
-    func sent(_ step: String) {
+    func sent(_ step: String, as actual: String? = nil) {
         var next = memory
-        next.performed.append(step)
+        next.performed.append(actual ?? step)
         if next.pending.first == step || next.pending.first == Self.webContinuation { next.pending.removeFirst() }
         memory = next
     }
@@ -412,6 +423,13 @@ final class Agent {
         var recovery = ""
         let wantsBoard = ["board","card","diagram","mind map"].contains { goal.localizedCaseInsensitiveContains($0) }
         let board = wantsBoard || conversation.contains("@board ")
+        if !wantsBoard, desk.mode != .guide, !request.contains("done when "),
+           let name = try await resolveApp(goal) {
+            let result = try await launch(name)
+            sent("open \(name)")
+            try await reviewLaunch(name)
+            return result
+        }
         while true {
             try Task.checkCancellation()
             var screen = desk.observe()
@@ -428,6 +446,7 @@ final class Agent {
             let response = try await session.respond(to: prompt, schema: Decision.schema(guide: desk.mode == .guide, ids: Array(desk.screen.entries.keys), board: board), options: GenerationOptions(samplingMode: .greedy))
             try Task.checkCancellation()
             let decision = try Decision(response.content)
+            report("Mac model · \(decision.action)")
             if decision.action == "ask" { memory.question = decision.argument }
             let line = try decision.line(desk)
             if decision.action == "done", !goal.localizedCaseInsensitiveContains("done when ") {

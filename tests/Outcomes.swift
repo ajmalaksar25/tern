@@ -96,6 +96,14 @@ import ScreenCaptureKit
             }
             try await capture("lesson",pid,overlay)
             Ink.shared.clear()
+            let recovered = agent(.background)
+            _ = try await recovered.run("Click the second invoice result")
+            try await Task.sleep(for: .milliseconds(300))
+            let actual = control.desk.observe()
+            guard actual.contains("Opened invoice result 2"), actual.contains("Not sent") else {
+                throw Problem("Model recovery did not open the second result")
+            }
+            print("Model recovery opened result 2 without sending anything.")
         }
         print("Pick the third one opened invoice result 3.")
         print("Guide geometry and read-only state passed. Click that one opened invoice result 2. Status remained Not sent.")

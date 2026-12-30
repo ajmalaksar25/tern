@@ -33,6 +33,7 @@ import FreefallClient
         try await sessions()
         try testBoard()
         try await launches()
+        try await automatic()
         try await navigation()
         print("Event cancellation, drag cleanup, workflows, repeat and launches passed")
     }
@@ -177,6 +178,49 @@ import FreefallClient
         } catch let error as Problem { precondition(error.message.contains("No folder")) }
         precondition(opened.count == 5)
         print("Finder cases 010/011, nested folders, model action, ambiguity and missing destination passed")
+    }
+
+    static func automatic() async throws {
+        var events = [String]()
+        let agent = Agent(mode: .dryRun, target: nil) { events.append($0) }
+        guard agent.canPlan else { print("Model unavailable, skipped automatic recovery"); return }
+        let installed = URL(fileURLWithPath: "/Applications/Comet.app")
+        agent.desk.aliases = [:]
+        agent.desk.executor.resolveOpen = { name in name == "Comet" ? .app(path: installed.path) : nil }
+        agent.desk.executor.performOpen = { _,_ in fatalError("Preview had an effect") }
+        agent.model.applications = { [installed] }
+        var modelCalls = 0
+        agent.model.choose = { _, _, names in
+            modelCalls += 1
+            precondition(names.contains("Comet"))
+            return "Comet"
+        }
+        _ = try await agent.run("Open Comet")
+        _ = try await agent.run("Type No, I said open comet the browser.")
+        precondition(modelCalls == 0 && events.last!.contains("type \"No, I said open comet the browser.\""))
+        events.removeAll()
+        _ = try await agent.workflow("Scroll down then open comment then press Command N\nPress Command F")
+        precondition(modelCalls == 1 && events.filter { $0.hasPrefix("scroll ") }.count == 1)
+        precondition(events.filter { $0.hasPrefix("press ") }.count == 2 && agent.memory.pending.isEmpty)
+        do { _ = try await agent.run("open comment", raw: true); fatalError("Raw changed") } catch is Problem {}
+        precondition(modelCalls == 1)
+        let controlled = Agent(mode: .background,target:nil) { _ in }
+        controlled.desk.aliases = [:]
+        controlled.desk.executor.resolveOpen = agent.desk.executor.resolveOpen
+        controlled.model = agent.model
+        var attempts = 0
+        controlled.desk.executor.performOpen = { _,_ in attempts += 1; return "open_timeout" }
+        do { _ = try await controlled.run("Open Comet"); fatalError("timeout") }
+        catch let e as Problem { precondition(e.message == "open_timeout") }
+        precondition(attempts == 1 && modelCalls == 1)
+        controlled.model.choose = { _, _, _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return "Comet"
+        }
+        let task = Task { try await controlled.run("Open comment") }
+        do { _ = try await task.value; fatalError("Ignored cancellation") } catch is CancellationError {}
+        precondition(attempts == 1)
+        print("Automatic recovery preserved previous actions and pending steps. Raw, literal, cancellation and timeout passed")
     }
 
     static func launches() async throws {

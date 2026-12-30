@@ -1,5 +1,9 @@
 # Verification
 
+## Tern 0.4.1
+
+Run `WITH_MODEL=1 bash tests/controller.sh` to replay final transcripts in Preview with isolated settings. The Comet cases require Comet to be installed. `bash tests/outcomes.sh --planner` checks a real control lookup against a disposable Mac window. `bash tests/interruption.sh` checks cancellation and duplicate actions with an injected decision.
+
 ## Tern 0.4
 
 After building, run the following on a Mac. The last test opens a temporary app. It needs Accessibility. Add `--capture` for isolated screenshots and `--planner` for a numbered lesson using Apple Intelligence.

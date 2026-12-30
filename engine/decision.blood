@@ -137,3 +137,36 @@ test "advance ordered click only after its target was pressed" {
     assert remaining(goal, "More") == goal
     assert remaining("Type hello then press Return", "hello") == "Type hello then press Return"
 }
+
+// A spoken form can insert sounds or repeat letters. Supply this evidence
+// to the intent model, without binding a word to a particular application.
+priv fn spelling_hint(a: str, b: str) -> bool {
+    if a.is_empty() || b.is_empty() { return false }
+    if a.byte(0) != b.byte(0) || a.byte(a.len()-1) != b.byte(b.len()-1) { return false }
+    let short = if a.len() < b.len() { a.clone() } else { b.clone() }
+    let long = if a.len() < b.len() { b.clone() } else { a.clone() }
+    let j: u64 = 0
+    for i in 0..long.len() {
+        if j < short.len() && short.byte(j) == long.byte(i) { j = j + 1 }
+    }
+    j == short.len()
+}
+
+@export("slip_hints")
+pub fn hints(query: [u8], names: [u8], mut dest: [u8]) -> u64 {
+    let q = lower(std.text.from_utf8_slice(query) ?? "")
+    let rows = std.text.from_utf8_slice(names) ?? ""
+    let matches = Vec.new<str>()
+    for row in rows.lines() {
+        let n = lower(row)
+        if " $q ".contains(" $n ") || spelling_hint(q, n) { matches.push(row.clone()) }
+    }
+    send(std.text.join(matches, "\n"), mut dest)
+}
+
+test "spoken spelling evidence" {
+    assert spelling_hint("comment","comet")
+    assert spelling_hint("saffari","safari")
+    assert !spelling_hint("absentfixture","facetime")
+    assert !spelling_hint("","")
+}

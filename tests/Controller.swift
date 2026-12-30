@@ -43,6 +43,39 @@ extension MenuController {
         await typed("Type one set")
         precondition(menu.lastOutput.contains("type \"one set\""))
         print("Spoken correction persisted and typed literals stayed intact")
+        if ProcessInfo.processInfo.environment["WITH_MODEL"] == "1" {
+            menu.stop()
+            menu.library.directOnly = false
+            func replay(_ text: String) async -> String {
+                menu.spoken(text)
+                _ = await menu.worker?.value
+                print("Transcript:", text, menu.lastOutput)
+                return menu.lastOutput
+            }
+            for task in ["Highlight the first few results and tell me what they mean",
+                         "Can you open the calendar and explain the day", "Open a new document in Pages",
+                         "Can you select the second invoice result?"] {
+                let pick = try await IntentModel().application(goal: task, context: "", missing: nil)
+                precondition(pick == nil, "Mistook \(task) for a launch")
+            }
+            print("Screen and compound goals stayed with the action planner")
+            let missing = await replay("Open AbsentFixture")
+            precondition(missing.contains("Which installed app"))
+            menu.stop()
+            if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.perplexity.comet") != nil {
+                let fresh = await replay("No, I said open comet the browser.")
+                precondition(fresh.contains("Mac model · interpreting request") && fresh.contains("Would open Comet"))
+                menu.stop()
+                for phrase in ["Open comment.", "Open comment.", "No, I said open comet the browser."] {
+                    let trace = await replay(phrase)
+                    precondition(trace.contains("Mac model · ") && trace.contains("Resolved app · Comet") && trace.contains("Would open Comet"))
+                }
+                let next = await replay("Open a new tab")
+                precondition(next.contains("Comet · New tab"))
+            }
+            let literal = await replay("Type Open comment.")
+            precondition(literal.contains("type \"Open comment.\"") && !literal.contains("Mac model"))
+        }
         menu.stop()
     }
 }

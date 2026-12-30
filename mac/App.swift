@@ -460,13 +460,22 @@ import Carbon
         show(text)
         hud.update(.working, text, mode.rawValue, live: live)
         let mode = mode, previous = previous, direct = library.directOnly, prior = memory, handsFree = live
-        let vocabulary = library.vocabulary
+        let vocabulary = library.vocabulary, aliases = library.aliases
         let predecessor = retiring
         retiring = nil
         worker = Task.detached { [weak self] in
             var journal = ""
-            let agent = Agent(mode: mode, target: nil, previous: previous) { journal += $0 + "\n" }
+            let agent = Agent(mode: mode, target: nil, previous: previous) { [weak self] entry in
+                journal += entry + "\n"
+                if entry.hasPrefix("Mac model · ") {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.turn == id, self.worker != nil else { return }
+                        self.hud.update(.working, entry, text, live: handsFree)
+                    }
+                }
+            }
             agent.directOnly = direct
+            agent.desk.aliases = aliases
             if !voice { agent.desk.correctTerm = vocabulary.apply }
             agent.memory = await predecessor?.value ?? prior
             agent.onProgress = { [weak self] state in
@@ -504,7 +513,7 @@ import Carbon
         memory = state
         let result = state.result
         if !live && !Ink.shared.active { stopMonitoring() }
-        let outcome = failed ? "Failed" : result == "Stopped" ? "Stopped" : mode == .dryRun ? "Previewed" : unverified ? "Sent" : "Completed"
+        let outcome = failed ? (state.question.isEmpty ? "Failed" : "Needs clarification") : result == "Stopped" ? "Stopped" : mode == .dryRun ? "Previewed" : unverified ? "Sent" : "Completed"
         library.record(current, outcome: outcome, workflow: currentWorkflow, failure: failed ? result : nil)
         if !failed && result != "Stopped", let route = try? Blood.plan(current), route != "@again", route != "@continue" {
             previous = current

@@ -8,5 +8,6 @@ for phrase in 'Click' 'Copy' 'Double click' 'New tab' 'Paste' 'Save' 'Undo' 'Ope
     expected=$(build/tern route "$phrase")
     actual=$(build/tern route "$heard")
     printf '%s -> %s -> %s\n' "$phrase" "$heard" "$actual"
-    [ -n "$expected" ] && [ "$(echo "$expected" | tr '[:upper:]' '[:lower:]')" = "$(echo "$actual" | tr '[:upper:]' '[:lower:]')" ] || exit 1
+    # Speech splits "TextEdit". The launcher joins it again, see tests/check.sh.
+    [ -n "$expected" ] && [ "$(echo "$expected" | tr -d ' ' | tr '[:upper:]' '[:lower:]')" = "$(echo "$actual" | tr -d ' ' | tr '[:upper:]' '[:lower:]')" ] || exit 1
 done

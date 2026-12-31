@@ -198,6 +198,9 @@ import SwiftUI
         return entry
     }
 
+    // Overheard talk is not the user's history.
+    func discard() { running = nil }
+
     fileprivate func saveCorrection() {
         let key = AppNames.key(heardName)
         let app = intendedName.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -7,6 +7,7 @@
 
 extension MenuController {
     static func checkInput() async throws {
+        setvbuf(stdout, nil, _IOLBF, 0)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         defer { UserDefaults.standard.removePersistentDomain(forName: ControllerChecks.suite) }
@@ -86,6 +87,36 @@ extension MenuController {
             precondition(live.memory.browser == nil)
             defaults.removeObject(forKey: AppNames.preference)
         }
+        // Send, delete and pay wait for an answer. Reaching for it must not cancel the task.
+        menu.hud.answer = { menu.answer($0) }
+        menu.tap.onDecision = { _, _ in menu.pauseInput(.pointer) }
+        func question(_ act: () -> Void) async -> (yes: Bool, kept: Bool) {
+            menu.stop()
+            let id = UUID()
+            menu.turn = id
+            menu.worker = Task.detached { try? await Task.sleep(for: .seconds(20)); return SessionMemory() }
+            menu.tap.agentBusy = { menu.worker != nil && menu.asking == nil }
+            async let reply = menu.ask(id, "send", "See you\nat eight", "Mail")
+            while menu.asking == nil { try? await Task.sleep(for: .milliseconds(5)) }
+            precondition(menu.hud.phase == .confirm && menu.hud.title == "Send this in Mail?" && menu.hud.detail == "See you at eight")
+            for x in stride(from: 0.0, to: 400, by: 40) {
+                menu.tap.handle(ObservedInput(kind: .mouseMove, keyCode: nil, userData: 0, time: x / 400, x: x, y: x, flags: nil))
+            }
+            act()
+            return (await reply, menu.worker != nil)
+        }
+        for (name, act, yes, kept) in [
+            ("button", { menu.hud.answer?(true) }, true, true), ("cancel button", { menu.hud.answer?(false) }, false, true),
+            ("spoken yes", { menu.spoken("Yes, send it.") }, true, true), ("spoken okay", { menu.spoken("Okay.") }, true, true),
+            ("spoken no", { menu.spoken("No.") }, false, true),
+            ("escape", { menu.answer(false) }, false, true), ("yes, then escape", { menu.answer(true); menu.answer(false) }, false, false),
+            ("a new request", { menu.spoken("Open Calculator") }, false, true), ("closing", { menu.pauseInput(.quit) }, false, false),
+        ] as [(String, () -> Void, Bool, Bool)] {
+            let got = await question(act)
+            precondition(got.yes == yes && got.kept == kept && menu.asking == nil, "\(name): \(got)")
+        }
+        menu.stop()
+        print("A send waits for a yes by button, key or voice, and nothing else counts as one")
         if ProcessInfo.processInfo.environment["WITH_MODEL"] == "1" {
             menu.stop()
             menu.library.directOnly = false

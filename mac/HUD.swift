@@ -11,7 +11,7 @@ final class VoicePanel: NSPanel {
 }
 
 @MainActor @Observable final class VoiceHUD {
-    enum Phase { case idle, listening, working, result, failure }
+    enum Phase { case idle, listening, working, confirm, result, failure }
     var phase: Phase = .idle
     var title = ""
     var detail = ""
@@ -22,6 +22,10 @@ final class VoicePanel: NSPanel {
     var library: (() -> Void)?
     var cancel: (() -> Void)?
     var details: (() -> Void)?
+    // The question before a send, delete or payment.
+    var verb = ""
+    var keys = ""
+    var answer: ((Bool) -> Void)?
     fileprivate var hovered: String?
     var visibleAtRest = true
     var statusChanged: ((Phase, Bool) -> Void)?
@@ -61,7 +65,7 @@ final class VoicePanel: NSPanel {
         }
         guard let panel, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
         let bounds = screen.visibleFrame
-        let w = min(phase == .idle ? TernDesign.idleStrip.width : TernDesign.stripWidth, bounds.width - 16)
+        let w = min(phase == .idle ? TernDesign.idleStrip.width : phase == .confirm ? TernDesign.askWidth : TernDesign.stripWidth, bounds.width - 16)
         let h = phase == .idle ? TernDesign.idleStrip.height : TernDesign.stripHeight
         let rect = NSRect(x: floor(bounds.midX - w / 2), y: bounds.minY + 10, width: w, height: h)
         if panel.frame != rect { panel.setFrame(rect, display: true) }
@@ -73,6 +77,14 @@ final class VoicePanel: NSPanel {
                 self?.update(live ? .listening : .idle, live ? "Listening" : "", live: live)
             }
         }
+    }
+
+    func ask(_ title: String, _ detail: String, verb: String, keys: String, live: Bool) {
+        self.verb = verb
+        self.keys = keys
+        update(.confirm, title, detail, live: live)
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "\(title) \(detail)", .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     // A tiny click-through window follows Freefall's trajectory. The user
@@ -149,6 +161,22 @@ struct VoiceStrip: View {
         }
     }
 
+    private func reply(_ label: String, _ keys: String, _ yes: Bool) -> some View {
+        Button { hud.answer?(yes) } label: {
+            HStack(spacing: 5) {
+                Text(label).font(.system(size: 13, weight: .semibold))
+                Text(keys).font(TernDesign.key).opacity(0.7)
+            }
+            .fixedSize().padding(.horizontal, 12).frame(height: 30).contentShape(.capsule)
+            .background(yes ? mint : .white.opacity(hud.hovered == label ? 0.2 : 0.12), in: Capsule())
+            .foregroundStyle(yes ? TernDesign.ink : .white)
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+        .onHover { inside in
+            if inside { hud.hovered = label } else if hud.hovered == label { hud.hovered = nil }
+        }
+    }
+
     var body: some View {
         HStack(spacing: idle ? 4 : 6) {
             if idle {
@@ -169,7 +197,7 @@ struct VoiceStrip: View {
                     }.frame(width: 64).accessibilityHidden(true)
                 } else if hud.phase == .working {
                     ProgressView().controlSize(.small).frame(width: 32)
-                } else {
+                } else if hud.phase != .confirm {
                     Image(systemName: hud.phase == .failure ? "exclamationmark.circle" : "checkmark.circle")
                         .font(.title2).foregroundStyle(hud.phase == .failure ? Color.orange : mint).frame(width: 32)
                 }
@@ -182,16 +210,21 @@ struct VoiceStrip: View {
                         .contentShape(.rect)
                         .help(hud.detail.isEmpty ? (hud.live ? "Say “Stop listening” to finish" : "Release to run") : hud.detail)
                         .onTapGesture { if hud.phase == .result || hud.phase == .failure { hud.details?() } }
-                    if (hud.phase == .working || hud.phase == .failure) && !hud.detail.isEmpty {
+                    if [.working, .confirm, .failure].contains(hud.phase) && !hud.detail.isEmpty {
                         Text(hud.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
-                if hud.live {
+                if hud.phase == .confirm {
+                    reply("Cancel", "esc", false)
+                    reply(hud.verb, hud.keys, true)
+                } else if hud.live {
                     Label("Live", systemImage: "mic.fill").font(TernDesign.key).foregroundStyle(mint)
                         .accessibilityLabel("Live microphone")
                 }
-                control(active ? "stop.fill" : "xmark", active ? "Stop" : "Dismiss", hud.cancel)
-                    .background(.white.opacity(0.12), in: Circle())
+                if hud.phase != .confirm {
+                    control(active ? "stop.fill" : "xmark", active ? "Stop" : "Dismiss", hud.cancel)
+                        .background(.white.opacity(0.12), in: Circle())
+                }
             }
         }
         .foregroundStyle(.white)

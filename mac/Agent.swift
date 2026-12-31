@@ -292,7 +292,7 @@ final class Agent {
         let text = raw ? text : try Blood.respell(text)
         let route = raw ? "" : try Blood.plan(text, desk.pointer.x, desk.pointer.y)
         let correction = route.hasPrefix("@web correct ") || route.hasPrefix("@web manual ")
-        let resume = route == "@continue"
+        let resume = route == "@continue", before = memory
         if !resume && !(correction && memory.pending.first?.hasPrefix("@web ") == true) {
             memory.workflowTail = []
         }
@@ -301,6 +301,8 @@ final class Agent {
         }
         do {
             let result = try await perform(text, forcePlanner: forcePlanner, raw: raw, route: route)
+            // Talk that was not meant for the Mac leaves no trace.
+            if result == Self.ignored { memory = before; return result }
             return try await drainWorkflow(result)
         } catch is Declined {
             // Later steps assumed the send, delete or payment went through.
@@ -486,9 +488,6 @@ final class Agent {
             let referenced = command.element.flatMap { desk.screen.reference($0) } ?? (step.hasPrefix("@name ") ? desk.namedReference : nil)
             if !raw, case .open(let name) = command, let url = Web.link(name) {
                 result = try await navigate(OperationLine(website: url))
-            } else if listening, case .say(let text) = command {
-                // Display responses during live mode to keep them out of the microphone.
-                result = text
             } else {
                 do { result = try await execute(command) }
                 catch let failure as Problem {
@@ -564,6 +563,13 @@ final class Agent {
             try Task.checkCancellation()
             return try Board.shared.apply(op.action, desk.correctTerm(op.first), desk.correctTerm(op.second))
         }
+    }
+
+    // Without hands there may be no eyes on the screen either.
+    func answer(_ goal: String) async throws -> String {
+        let text = try await describe(goal)
+        if listening, desk.mode != .dryRun { await desk.say(text) }
+        return text
     }
 
     // No persistent model session or background screenshot loop. Request a
@@ -698,7 +704,7 @@ final class Agent {
             throw Problem("Enable Apple Intelligence for open-ended tasks. Direct commands still work.")
         }
         if goal.lowercased().hasPrefix("look at ") || goal.lowercased().hasPrefix("describe this window") {
-            return try await describe(goal)
+            return try await answer(goal)
         }
         let teaching = ["show me how", "teach me", "walk me through"].contains { goal.lowercased().hasPrefix($0) }
         if teaching && !goal.localizedCaseInsensitiveContains("done when ") { return try await teach(goal) }

@@ -18,6 +18,7 @@ enum TernDesign {
     static let radius: CGFloat = 12
     static let stripHeight: CGFloat = 48
     static let stripWidth: CGFloat = 408
+    static let askWidth: CGFloat = 500
     static let idleStrip = CGSize(width: 158, height: 38)
 }
 

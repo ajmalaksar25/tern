@@ -138,6 +138,13 @@
         hud.title = "Open Calculator, then press Command N"
         hud.levels = [0.1, 0.5, 0.4, 0.9, 0.5, 0.7, 0.4, 0.3, 0.4, 0.8, 0.4, 0.2, 0.1]
         try render(VoiceStrip(hud: hud), "Listening", 408, 48)
+        for (name, live, title, detail, verb) in [("Ask-Send", false, "Send this in Microsoft Teams?", "I’ll be there at eight, and I’m bringing the printed copies", "Send"),
+                                                  ("Ask-Delete", true, "Delete this in Finder?", "Move to Trash", "Delete")] {
+            hud.phase = .confirm
+            hud.live = live
+            (hud.title, hud.detail, hud.verb, hud.keys) = (title, detail, verb, "⌃⌥↩")
+            try render(VoiceStrip(hud: hud), name, Int(TernDesign.askWidth), 48)
+        }
         print("History, workflow, shortcut and rendering checks passed")
     }
 }

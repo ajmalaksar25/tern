@@ -108,7 +108,7 @@ def synthetic(proc, continuous):
     phrases = ["Open Calculator, then press Command N", "Scroll down", "Open TextEdit",
                "Press Command L", "New tab", "Double click", "Click", "Copy", "Paste", "Save", "Undo"]
     def route(s):
-        return subprocess.check_output(["build/tern", "route", s], text=True).strip().lower()
+        return subprocess.check_output(["build/tern", "route", s], text=True).strip().lower().replace(" ", "") # names split by speech resolve on launch
     def speak(s):
         # Only synthetic phrases use the audio file.
         subprocess.run(["say", "-o", "build/spoken.wav", "--data-format=LEI16@16000", s], check=True)

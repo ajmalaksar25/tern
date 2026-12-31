@@ -80,6 +80,7 @@ pub fn consequence_ffi(kind: [u8], target: [u8], field: [u8], typing: bool, send
 // is a new request.
 priv fn verdict(answer: str) -> str {
     let s = spaced(answer)
+    if s == " okay " || s == " ok " { return "yes" }
     for p in ["please ", "okay ", "ok ", "tern "] { if s.starts_with(" $p") { s = s[p.len()..s.len()].clone() } }
     for y in [" yes ", " yeah ", " yep ", " yes please ", " yes send it ", " send it ", " send ", " go ahead ", " do it ", " confirm ", " delete it ", " yes delete it ", " pay ", " yes pay ", " sure ", " yes go ahead ", " yes do it "] {
         if s == y { return "yes" }

@@ -171,7 +171,7 @@ extension Agent {
             throw Problem("Guide only points and explains")
         }
         switch name {
-        case "@answer": return try await describe(text())
+        case "@answer": return try await answer(text())
         case "@look": return preview ? "Would look at the screen and \(try text())" : try await reason(text())
         case "@setting": return try await setting(rest)
         case "@menu": return try await menu(text())

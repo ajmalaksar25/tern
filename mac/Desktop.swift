@@ -242,7 +242,9 @@ final class Desktop {
     var answered = false
     // How long a named control may take to appear.
     var patience = Duration.zero
-    // Asks before a send, delete or payment: what it is, the control and the app.
+    // Live mode answers through the microphone's own engine instead.
+    var say: (String) async -> Void = { await Ink.shared.speak($0) }
+    // Asks before a send, delete or payment: what it is, what goes out and the app.
     var confirm: ((String, String, String) async -> Bool)?
     private var exposed = Set<pid_t>()
     var shortcuts: (pid: pid_t, names: [String: String])?
@@ -418,7 +420,7 @@ final class Desktop {
             }
             switch cmd {
             case .wait(let ms): try await Task.sleep(for: .milliseconds(ms)); return "waited"
-            case .say(let text): await Ink.shared.speak(text); return text
+            case .say(let text): await say(text); return text
             case .done(let text), .note(let text): return text
             case .inspect(let x, let y, let w, let h), .copyRegion(let x, let y, let w, let h):
                 let r = CGRect(x: map.display.x + Double(x), y: map.display.y + Double(y), width: Double(w), height: Double(h))
@@ -515,14 +517,15 @@ final class Desktop {
                 let sendable = try screen.entries.values.contains { try $0.actionable && Blood.consequence("click", $0.name ?? "") == "send" }
                 let about = [field.title, field.label, field.string("AXPlaceholderValue") ?? ""].joined(separator: " ")
                 what = try Blood.consequence(kind, target, field: about, typing: true, sendable: sendable)
-                control = ""
+                control = field.value ?? ""
             }
         }
         guard !what.isEmpty else { return "" }
         if mode == .dryRun { return " · asks before it will \(what)" }
-        guard let confirm else { throw Problem("Tern needs a yes before it can \(what). Run this from the app, or add --yes.") }
-        guard await confirm(what, control, app) else { throw Declined() }
+        guard let confirm else { throw Problem("Tern needs a yes before it can \(what). Run it from the app, or start with --yes.") }
+        let yes = await confirm(what, control, app)
         try Task.checkCancellation()
+        guard yes else { throw Declined() }
         guard executor.elementApp() == pid else { throw Problem("\(app) is no longer in front. Nothing was \(what == "pay" ? "paid" : what == "send" ? "sent" : "deleted").") }
         return ""
     }

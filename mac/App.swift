@@ -50,6 +50,9 @@ import Carbon
             throw Problem("Use dry-run, drive, background --app NAME, guide, route, transcribe, doctor or bench")
         }
         a.removeFirst()
+        // Only right after the mode, so the words of a request can never say yes.
+        let yes = a.first == "--yes"
+        if yes { a.removeFirst() }
         var target: String?
         if a.first == "--app", a.count >= 2 { target = a[1]; a.removeFirst(2) }
         let planner = a.first == "--planner"
@@ -60,6 +63,7 @@ import Carbon
         if a.first == "--audio", a.count == 2 { text = Vocabulary(Vocabulary.load()).apply(try Speech.transcribe(a[1])); print("Heard: \(text)") }
         else { text = a.joined(separator: " ") }
         let agent = Agent(mode: mode, target: target) { print($0) }
+        if yes { agent.desk.confirm = { _, _, _ in true } }
         if workflow { _ = try await agent.workflow(text) }
         else { _ = try await agent.run(text, forcePlanner: planner, raw: raw) }
         if mode == .guide { try await Task.sleep(for: .seconds(5)) }
@@ -127,6 +131,9 @@ import Carbon
     private var turn = UUID()
     private var held = false
     private var monitoring = false
+    // A send, delete or payment waiting for a yes or no.
+    private struct Question { let title, detail, verb: String; var reply: CheckedContinuation<Bool, Never>? }
+    private var asking: Question?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Create the status item only after AppKit has finished launching.
@@ -170,7 +177,8 @@ import Carbon
         menu.addItem(.separator())
         add("Permissions…", #selector(permissions))
         add("Quit Tern", #selector(NSApplication.terminate(_:))).target = NSApp
-        tap.agentBusy = { [weak self] in self?.worker != nil }
+        // Reaching for the answer is not taking over.
+        tap.agentBusy = { [weak self] in self?.worker != nil && self?.asking == nil }
         tap.onDecision = { [weak self] decision, event in
             let reason: CommandLibrary.Interruption = switch event.kind {
             case .mouseMove, .mouseDrag: .pointer
@@ -190,6 +198,7 @@ import Carbon
             self?.pauseInput(reason)
         }
         tap.onEscape = { [weak self] in
+            if self?.asking != nil { self?.answer(false); return }
             self?.interrupt(.escape)
             self?.stop()
         }
@@ -204,7 +213,7 @@ import Carbon
                                     nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr else { return OSStatus(eventNotHandledErr) }
             MainActor.assumeIsolated {
                 if id.id == 1 { controller.talk(down) }
-                else if id.id == 2 && down { controller.typeCommand() }
+                else if id.id == 2 && down { controller.asking == nil ? controller.typeCommand() : controller.answer(true) }
                 else if id.id == 3 && down { controller.toggleLive() }
             }
             return noErr
@@ -232,6 +241,7 @@ import Carbon
         hud.library = { [weak self] in self?.home() }
         hud.cancel = { [weak self] in self?.stop() }
         hud.details = { [weak self] in self?.details() }
+        hud.answer = { [weak self] in self?.answer($0) }
         registerShortcuts()
         hud.update(.idle)
         library.show("Home")
@@ -306,7 +316,7 @@ import Carbon
         item.button?.image = symbol == "bird.fill" && menuMark != nil
             ? menuMark : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         item.button?.setAccessibilityLabel(label)
-        library.activity = phase == .working ? "Working" : live ? "Live" : phase == .listening ? "Listening" : "Ready"
+        library.activity = phase == .working ? "Working" : phase == .confirm ? "Waiting for your answer" : live ? "Live" : phase == .listening ? "Listening" : "Ready"
     }
 
     private func show(_ text: String) {
@@ -362,10 +372,17 @@ import Carbon
     }
 
     private func startListening(continuous: Bool) {
-        pauseInput()
-        restoreFocus()
+        // Answering a question aloud must not cancel what it is about.
+        if asking == nil {
+            pauseInput()
+            restoreFocus()
+        } else {
+            listeningID = UUID()
+            mic?.stop(cancel: true) { _ in }
+            mic = nil
+        }
         guard MicStreamer.permission == .authorized else {
-            failure("Allow microphone access in Settings, then try again.")
+            if asking == nil { failure("Allow microphone access in Settings, then try again.") }
             AVCaptureDevice.requestAccess(for: .audio) { _ in }
             return
         }
@@ -394,7 +411,7 @@ import Carbon
                 }
             }, partial: { text in
                 deliver { c in
-                    guard c.mic != nil else { return }
+                    guard c.mic != nil, !(c.live && c.asking != nil) else { return }
                     if c.live { c.interrupt() }
                     c.hud.update(.listening, text, live: c.live)
                 }
@@ -405,12 +422,13 @@ import Carbon
             hud.levels = Array(repeating: 0, count: hud.levels.count)
             hud.update(.listening, "Listening", live: live)
             show(live ? "Live mode" : "Listening")
+            if live { showQuestion() }
         } catch { stop(); failure(error.localizedDescription) }
     }
 
     private func talk(_ down: Bool) {
         if down {
-            if !held { startListening(continuous: false) }
+            if !held && !(live && asking != nil) { startListening(continuous: false) }
             return
         }
         guard held, let active = mic else { return }
@@ -421,6 +439,7 @@ import Carbon
         active.stop(cancel: false) { [weak self] result in
             guard let self, id == self.listeningID else { return }
             do { self.spoken(try result.get()) }
+            catch where self.asking != nil { self.showQuestion() }
             catch { self.stop(); self.failure(error.localizedDescription) }
         }
     }
@@ -432,7 +451,57 @@ import Carbon
         hud.update(.failure, text, remaining > 0 ? "\(remaining) unfinished · Say Continue to retry" : "Click to see details", live: live)
     }
 
+    private func ask(_ id: UUID, _ what: String, _ detail: String, _ app: String) async -> Bool {
+        guard turn == id, worker != nil else { return false }
+        let verb = what.capitalized, place = app.isEmpty ? "" : " in \(app)"
+        let yes = await withCheckedContinuation { reply in
+            asking = Question(title: what == "pay" ? "Pay\(place)?" : "\(verb) this\(place)?",
+                              detail: detail.replacingOccurrences(of: "\n", with: " "), verb: verb, reply: reply)
+            showQuestion()
+            // Nothing in this sentence may sound like an answer to it.
+            if live { Voice.shared.say("\(["send": "Sending", "delete": "Deleting", "pay": "Paying"][what] ?? verb)\(place). Is that okay?") }
+        }
+        guard yes, turn == id else { return false }
+        hud.update(.working, verb, detail, live: live)
+        // The hand that answered is still on the mouse or the keys.
+        var last = NSEvent.mouseLocation
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(100))
+            let now = NSEvent.mouseLocation, keys = NSEvent.modifierFlags.intersection([.command, .control, .option, .shift])
+            if now == last && keys.isEmpty { break }
+            last = now
+        }
+        asking = nil
+        return turn == id
+    }
+
+    private func showQuestion() {
+        guard let asking else { return }
+        hud.ask(asking.title, asking.detail, verb: asking.verb, keys: library.modifiers + "↩", live: live)
+        show(asking.title)
+    }
+
+    private func answer(_ yes: Bool) {
+        guard let question = asking else { return }
+        guard let reply = question.reply else {
+            // Yes was said a moment ago and nothing has gone out yet.
+            if !yes { interrupt(.escape); hud.update(live ? .listening : .idle, live ? "Listening" : "", live: live) }
+            return
+        }
+        Voice.shared.stop()
+        if yes { asking?.reply = nil } else { asking = nil }
+        reply.resume(returning: yes)
+    }
+
     private func spoken(_ text: String) {
+        if asking != nil {
+            switch try? Blood.verdict(text) {
+            case "yes": answer(true); return
+            case "no": answer(false); return
+            // Scraps of Tern's own question are not a new request.
+            default: if live && Voice.shared.recent() != nil { return }
+            }
+        }
         // Stop always wins, even if a personal term overlaps it.
         execute(text, source: .voice)
     }
@@ -510,6 +579,8 @@ import Carbon
                 }
             }
             agent.listening = handsFree
+            if handsFree { agent.desk.say = { Voice.shared.say($0) } }
+            agent.desk.confirm = { [weak self] what, detail, app in await self?.ask(id, what, detail, app) ?? false }
             agent.desk.onAction = { [weak self] action, point in
                 DispatchQueue.main.async {
                     guard let self, self.turn == id, self.worker != nil else { return }
@@ -535,6 +606,14 @@ import Carbon
     private func finish(_ id: UUID, _ state: SessionMemory, _ output: String, _ failed: Bool, _ unverified: Bool = false) {
         guard turn == id else { return }
         worker = nil
+        if !failed, state.result == Agent.ignored {
+            let result = memory.result
+            memory = state
+            memory.result = result
+            library.discard()
+            hud.update(.listening, "Listening", live: live)
+            return
+        }
         memory = state
         let result = state.result
         if !live && !Ink.shared.active { stopMonitoring() }
@@ -545,7 +624,10 @@ import Carbon
             previous = current
             lastWorkflow = entry.workflow == true
         }
-        if failed { failure(result) }
+        if failed {
+            failure(result)
+            if live, !state.question.isEmpty { Voice.shared.say(state.question) }
+        }
         else {
             show(live ? "Live mode" : outcome)
             hud.update(.result, result.isEmpty ? outcome : result, live ? "Live · Listening for your next request" : current, live: live)
@@ -563,6 +645,9 @@ import Carbon
         retiring = task
         memory.result = "Interrupted by the user"
         task.cancel()
+        let question = asking
+        asking = nil
+        question?.reply?.resume(returning: false)
         worker = nil
         library.complete("Stopped", interruption: reason)
         hud.clearCursor()

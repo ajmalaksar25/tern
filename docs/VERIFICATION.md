@@ -2,7 +2,7 @@
 
 Start with the [Skydive and HeyClicky task benchmark](BENCHMARK.md). Run `python3 tests/parity.py` after building. The checks below isolate individual components and costs.
 
-## Tern 0.5.0
+## Tern 0.5.1
 
 31 December 2026, M4 Pro, macOS 27.3.
 

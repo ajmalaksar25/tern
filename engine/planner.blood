@@ -43,6 +43,13 @@ priv fn mentions(text: str, phrase: str) -> bool {
     false
 }
 
+// Saying "pdf" does not name budget.pdf.
+priv fn names_file(text: str, file: str) -> bool {
+    let end = file.len()
+    for i in 1..file.len() { if file.byte(i) == 46 { end = i } }
+    mentions(text, file[0..end])
+}
+
 // "Make a note" does not name Notes, but it is a better guess than an app nobody mentioned.
 priv fn hinted(request: str, apps: str) -> str {
     for t in spaced(request).split(" ") {
@@ -300,13 +307,18 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
     let pressed = false
     let saved = ""
     let writes = false
-    for i in 0..tools.len() { if tools[i] == "typeText" || tools[i] == "composeText" { writes = true } }
+    for i in 0..tools.len() { if tools[i] == "typeText" || tools[i] == "composeText" || tools[i] == "copyTable" { writes = true } }
+    let fresh = false
+    let found = false
     for i in 0..tools.len() {
         let a = arguments[i].clone()
         // "System Settings, Mute = on" is a setting that landed in the wrong tool.
         let tool = if tools[i] == "menu" && a.contains("=") { "systemSetting" } else { tools[i].clone() }
         // The controls the model saw belong to the window it is leaving.
         if moved && (tool == "click" || tool == "lookAgain" || tool == "menu") { continue }
+        // The moment or the table was the whole request. Pressing on would only disturb it.
+        if found && !" openApp saveDocument createReminder ".contains(" $tool ") { continue }
+        if tool == "newDocument" { fresh = true }
         // "Save it as X, then open it in Y" opens X.
         if tool == "openApp" && !saved.is_empty() && spaced(request).contains(" open it ") {
             let app = installed(a, facts.apps)
@@ -341,6 +353,8 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
                 return "revise\n$a is not an installed app. If it is a website, use newTab with its address."
             }
             let name = if app.is_empty() { a.clone() } else { app.clone() }
+            // Still in the app that was opened last.
+            if tool == "openApp" && opened.len() > 0 && opened[opened.len()-1] == name { continue }
             if tool == "openApp" || !app.is_empty() {
                 lines.push("open ${std.json.encode(name)}")
                 opened.push(move name)
@@ -449,7 +463,7 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
                 let i = a.find("|") ?? a.len()
                 let file = a[0..i].trim()
                 let app = installed(if i < a.len() { a[i+1..a.len()] } else if wanted.len() == 1 { wanted[0] } else { "" }, facts.apps)
-                if file.is_empty() || !mentions(everything, file) {
+                if file.is_empty() || !names_file(everything, file) {
                     if last { continue }
                     return "revise\nThe user never named the file $file."
                 }
@@ -459,6 +473,25 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
                 if !meant { app = "" }
                 if !app.is_empty() { opened.push(app.clone()) }
                 "@file ${pair(file, app)}"
+            }
+            "findMoment" => {
+                if a.is_empty() { "" } else { found = true; "@moment ${std.json.encode(a)}" }
+            }
+            "copyTable" => {
+                let i = a.find("|") ?? a.len()
+                let file = a[0..i].trim()
+                if file.is_empty() || !names_file(everything, file) {
+                    if last { continue }
+                    return "revise\nThe user never named the file $file."
+                }
+                found = true
+                let app = installed(if i < a.len() { a[i+1..a.len()] } else { "" }, facts.apps)
+                let known = app == facts.front
+                for o in opened { if o == app { known = true } }
+                let lead = ""
+                if !app.is_empty() && !known && mentions(request, app) { lead = "open ${std.json.encode(app)}\n"; opened.push(move app) }
+                if has_any(request, "new") && !fresh { lead = "${lead}press cmd+n\n" }
+                "$lead@table ${std.json.encode(file)}"
             }
             "createReminder" => {
                 if a.is_empty() { "" }
@@ -751,6 +784,14 @@ test "nothing is looked up or put on a list unless that was asked" {
     assert sample("Create a shortcut named Hello", "createReminder\tshortcut named Hello").starts_with("revise\nThe user did not ask for a reminder")
     assert sample("don't let me forget the milk", "createReminder\tthe milk") == "run\n@remind \"the milk\""
     assert bind("In Pages, make the text red", Facts { front: "Finder", said: "", apps: "Finder\nPages", windows: "" }, "ask\tIn Pages, make the text red", true) == "run\nopen \"Pages\"\n@look \"In Pages, make the text red\""
+}
+
+test "a moment and a table are whole requests" {
+    assert sample("go to the frame where the screen turns red", "findMoment\tthe screen turns red\nclick\tPlay") == "run\n@moment \"the screen turns red\""
+    assert sample("Copy the table from sales.pdf into a new Pages document", "copyTable\tsales.pdf | Pages\nnewDocument\t") == "run\nopen \"Pages\"\npress cmd+n\n@table \"sales.pdf\""
+    assert sample("Copy the table from sales.pdf into a new Pages document", "openApp\tPages\nnewDocument\tsales\ncopyTable\tsales.pdf") == "run\nopen \"Pages\"\npress cmd+n\n@table \"sales.pdf\""
+    assert sample("Copy the table from sales.pdf into a new Pages document", "copyTable\tsales.pdf | Pages\nopenApp\tPages") == "run\nopen \"Pages\"\npress cmd+n\n@table \"sales.pdf\""
+    assert sample("Copy the table from sales.pdf", "copyTable\tbudget.pdf").starts_with("revise\nThe user never named the file")
 }
 
 test "keys run in order and as often as asked" {

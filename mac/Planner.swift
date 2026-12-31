@@ -23,6 +23,8 @@ enum Planner {
         ("scroll", "up or down"),
         ("openFolder", "folder path such as Documents/Work"),
         ("openFile", "file name | app, when the user names a file to open, such as plan.pdf | Preview"),
+        ("findMoment", "what the video in front shows at the moment the user wants, such as the screen goes white"),
+        ("copyTable", "name of the PDF or picture that holds the table, then | and the app to put it in"),
         ("renameFiles", "folder path | first new name, such as Desktop/trip | trip-1"),
         ("createReminder", "what and when, in the user's words"),
         ("systemSetting", "setting = value, such as Dark Mode = on, Volume = 40, Mute = on"),
@@ -31,10 +33,13 @@ enum Planner {
         ("ask", "one question, only if the request cannot be understood"),
     ]
 
-    // Only a request that names a file sees this one. A small model uses whatever it is offered.
+    // Some tools are shown only to a request that could mean them. A small model uses whatever it is offered.
     static func offered(_ request: String) -> [(name: String, use: String)] {
         let file = #"\b(open|show|view|bring up|pull up)\b.*(\b(file|pdf|spreadsheet|presentation)\b|\w\.(?!com\b|org\b|net\b)[a-z]\w{1,4}\b)"#
-        return request.range(of: file, options: [.regularExpression, .caseInsensitive]) != nil ? tools : tools.filter { $0.name != "openFile" }
+        let moment = #"\b(go|jump|skip|scrub|seek|move|take me|find|stop|pause)\b.*\b(frame|scene|moment|part|point|shot|bit)\b"#
+        let table = #"\b(copy|put|paste|move|import|extract|get)\b.*\btable\b"#
+        let hidden = [("openFile", file), ("findMoment", moment), ("copyTable", table)].filter { request.range(of: $0.1, options: [.regularExpression, .caseInsensitive]) == nil }.map(\.0)
+        return tools.filter { !hidden.contains($0.name) }
     }
 
     static func rules(_ tools: [(name: String, use: String)]) -> String {

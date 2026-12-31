@@ -517,7 +517,7 @@ final class Agent {
                 steps.append(next)
                 continue
             }
-            if step == "press cmd+n", index + 1 < steps.count, steps[index + 1].hasPrefix("type ") || steps[index + 1].hasPrefix("@compose ") { try await readyToWrite() }
+            if step == "press cmd+n", index + 1 < steps.count, ["type ", "@compose ", "@table "].contains(where: steps[index + 1].hasPrefix) { try await readyToWrite() }
             if command.isMutating { desk.screen = Screen() }
         }
         return result

@@ -1,7 +1,7 @@
 """Everyday tasks from openskydive.bot/benchmarks, run for real and read back independently.
 They use the screen, so each one waits until nobody has touched the Mac for a while.
     python3 tests/everyday.py [task ...]    default: every task below
-Pages, TextEdit and Safari must be closed first: their windows are closed again afterwards."""
+Pages, TextEdit, Safari and QuickTime Player must be closed first: their windows are closed again afterwards."""
 import html.parser, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -32,7 +32,8 @@ def close(app):
     if not running(app): return
     keys(app, 'keystroke "w" using {command down, option down}')
     time.sleep(1)
-    keys(app, f'click (first button of sheet 1 of window 1 of process "{app}" whose name starts with "Delete")')
+    # Answers "Do you want to keep this new document?" with Delete, only while it is asked.
+    keys(app, f'if exists sheet 1 of window 1 of process "{app}" then key code 51 using command down')
     time.sleep(0.5)
     keys(app, 'keystroke "q" using command down')
     until(lambda: not running(app))
@@ -76,9 +77,40 @@ def names():
     photos.mkdir(parents=True)
     before = ["IMG_1.heic", "IMG_2.jpg", "IMG_3.png", "IMG_10.jpg", "IMG_11.jpeg"]
     for name in before: (photos / name).write_text(name)
-    yield "Rename the five photos in Desktop/osd-compare/photos to trip-1 through trip-5."
+    yield "Rename the five files in osd-compare/photos to trip-1 to trip-5, keeping their extensions."
     after = {f.name: f.read_text() for f in photos.iterdir() if not f.name.startswith(".")}
     yield after == {f"trip-{i + 1}{pathlib.Path(n).suffix}": n for i, n in enumerate(before)}, after
+
+def fixture(*args): return sh(ROOT / "build/fixtures", *args, timeout=60)
+
+def red():
+    DESK.mkdir(exist_ok=True)
+    fixture("clip", DESK / "clip.mov")
+    sh("open", "-a", "QuickTime Player", DESK / "clip.mov")
+    def slider(): return script('tell application "System Events" to get value of slider 1 of group 1 of window 1 of process "QuickTime Player"')
+    until(slider, 10)
+    yield "In QuickTime, go to the frame where the screen turns red."
+    def now():
+        try: return float(slider())
+        except ValueError: return -1
+    first = now(); time.sleep(0.5)
+    share = float(fixture("seen", sh("pgrep", "-x", "QuickTime Player")) or -1)
+    yield first == now() and 11.95 <= first < 13 and share > 0.5, f"at {first} s, {share:.0%} of the window is red"
+    close("QuickTime Player")
+
+CELLS = ["Region", "Units", "Revenue", "North", "120", "4,310.50", "South", "98", "3,275.00", "West", "143", "5,018.75"]
+
+def table(said, app):
+    DESK.mkdir(exist_ok=True)
+    fixture("table", DESK / "sales.pdf")
+    until(lambda: sh("mdfind", "-onlyin", DESK, "kMDItemFSName == 'sales.pdf'"), 20)
+    yield said
+    text = script(f'tell application "System Events" to get value of text area 1 of scroll area 1 of window 1 of process "{app}"')
+    yield [c.strip() for row in text.replace("\r", "\n").split("\n") for c in row.split("\t")] == CELLS, repr(text)
+    close(app)
+
+# The public task names Numbers. TextEdit shows the same cells without that app's own questions.
+def cells(): yield from table("Copy the table from sales.pdf into a new TextEdit document.", "TextEdit")
 
 def letter():
     yield "Create a new Pages document and write a short letter to Alex inviting them to Friday's demo at 3 PM."
@@ -103,12 +135,13 @@ def game():
         yield bool(count) and int(count[1]) >= 20, title()
         chrome.terminate(); chrome.wait(10)
 
-TASKS = dict(dark=dark, names=names, web=web, letter=letter, game=game)
+TASKS = dict(dark=dark, names=names, web=web, letter=letter, game=game, red=red, cells=cells)
 
 def main():
     names = [n for n in sys.argv[1:] if n != "-v"] or list(TASKS)
-    busy = [a for a in ("TextEdit", "Pages", "Safari") if running(a)]
+    busy = [a for a in ("TextEdit", "Pages", "Safari", "QuickTime Player") if running(a)]
     if busy: sys.exit(f"Close {', '.join(busy)} first. This test closes their windows.")
+    subprocess.run(["swiftc", "-swift-version", "5", "-suppress-warnings", "tests/Fixtures.swift", "-o", "build/fixtures"], cwd=ROOT, check=True)
     front = script('tell application "System Events" to get name of first process whose frontmost is true')
     passed = 0
     if DESK.exists(): sys.exit(f"{DESK} already exists. Move it first.")

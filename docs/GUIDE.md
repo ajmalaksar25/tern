@@ -40,6 +40,8 @@ Say what you want, not where to click. Tern reads the names of the controls, win
 - **What you can see** — “Open that link”, “remind me about this on Tuesday”, “search for flights to there”.
 - **Writing** — “Write a short letter to Alex in Pages”, “save it as fish.html in the trips folder on the Desktop, then open it in Safari”. Tern won’t replace an existing file.
 - **Files** — “Open plan.pdf in Preview”, “rename the photos in Desktop/trip to trip-1 to trip-5”. Say “undo” to put the names back.
+- **Video** — “Go to the frame where the screen turns red”, “find the scene where it says Thank you”, “go to the part where a dog appears”. Works in players that name their file and have a timeline, such as QuickTime Player.
+- **Tables** — “Copy the table from sales.pdf into a new TextEdit document”. Reads PDFs and pictures. The first time takes about half a minute while macOS prepares its reader.
 - **Mac settings and menus** — “Turn on Dark Mode”, “volume to 40”, “enter full screen”.
 - **Reminders** — “Remind me to call the bank tomorrow at 9”. macOS asks for access the first time.
 

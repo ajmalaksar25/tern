@@ -187,6 +187,8 @@ extension Agent {
         case "@compose":
             let body = try await compose(text(), goal)
             return try await execute(.type(text: body)) + "\n" + body
+        case "@moment": return try await moment(text(), goal)
+        case "@table": return try await table(text())
         case "@file":
             let fields = try JSONDecoder().decode([String].self, from: Data(rest.utf8))
             return try await openFile(desk.folders.file(fields[0]), in: fields[1])
@@ -209,7 +211,7 @@ extension Agent {
         }
     }
 
-    static let tools: Set<String> = ["@window", "@setting", "@menu", "@save", "@submit", "@scroll", "@compose", "@file", "@remind", "@rename"]
+    static let tools: Set<String> = ["@window", "@setting", "@menu", "@save", "@submit", "@scroll", "@compose", "@file", "@remind", "@rename", "@moment", "@table"]
     // These confirm their own outcome. The others depend on what the app shows.
     static let confirmed: Set<String> = ["@window", "@answer", "@look", "@setting", "@save", "@remind", "@rename"]
 

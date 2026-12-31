@@ -134,6 +134,8 @@ extension Agent {
         case "@menu": return try "Would choose \(text(String(step.dropFirst(6)))) in the menus"
         case "@answer": return "Would answer from what is on screen"
         case "@pick": return "Would use the control for it there"
+        case "@moment": return try "Would look through the video for \(text(String(step.dropFirst(8))))"
+        case "@table": return try "Would paste the table from \(text(String(step.dropFirst(7))))"
         case "@file":
             let file = try JSONDecoder().decode([String].self, from: Data(step.dropFirst(6).utf8))
             return "Would open \(file[0])" + (file[1].isEmpty ? "" : " in \(file[1])")

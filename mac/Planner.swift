@@ -212,6 +212,15 @@ extension Planner {
     // small model slips. A plan that comes down to one control gets a second
     // question with only the real names as answers, and a tie gets a third.
     private static func settle(_ goal: String, _ body: String, _ listed: [String], _ scene: Scene, _ model: IntentModel) async throws -> String {
+        func quoted(_ text: String) throws -> String { String(decoding: try JSONEncoder().encode(text), as: UTF8.self) }
+        // Leaving for a window the request says nothing about deserves a second question.
+        if body.hasPrefix("@window ") {
+            let row = try JSONDecoder().decode(String.self, from: Data(body.prefix { $0 != "\n" }.dropFirst(8).utf8))
+            if try Blood.rank(goal, [row], only: true).isEmpty {
+                guard let meant = try await pick(goal, after: "", scene.windows.map { "Go to window \($0)" }, model: model) else { return try "@look \(quoted(goal))" }
+                return try "@window \(quoted(String(meant.dropFirst(13))))\n@pick \(quoted(goal))"
+            }
+        }
         guard !listed.isEmpty, !body.contains("\n"), body.hasPrefix("@name click ") || body.hasPrefix("@look ") else { return body }
         var names = [String]()
         for name in listed.map(bare) where !names.contains(name) { names.append(name) }
@@ -226,7 +235,6 @@ extension Planner {
         if let planned, planned != choice, names.contains(planned) {
             choice = try await pick(goal, after: "", [planned, choice], model: model) ?? planned
         }
-        func quoted(_ text: String) throws -> String { String(decoding: try JSONEncoder().encode(text), as: UTF8.self) }
         if let link = links[choice] { return "@web new " + String(decoding: try JSONEncoder().encode(["", link]), as: UTF8.self).replacingOccurrences(of: "\\/", with: "/") }
         if let window = windows[choice] { return try "@window \(quoted(window))\n@pick \(quoted(goal))" }
         return try "@name click " + quoted(choice)
@@ -260,7 +268,9 @@ extension Agent {
             scene.windows = Array(await open.map(\.row).filter { $0 != "\(scene.front): \(here)" }.prefix(25))
         }
         switch try await Planner.author(goal, scene, unknown: unknown, model: model, report: report) {
-        case .run(let body):
+        case .run(var body):
+            // Nothing listed does it. The control may only be hiding.
+            if body.hasPrefix("@look "), !body.contains("\n"), let line = try await uncover(goal, after: "") { body = line }
             report("Mac model · plan · " + (try tools(in: body)).joined(separator: " → "))
             return body
         case .ask(let question):
@@ -273,7 +283,8 @@ extension Agent {
                 memory.question = "Which installed app did you mean by “\(name)”?"
                 throw Problem(memory.question)
             }
-            // Nothing usable twice. Work it out from the screen, one step at a time.
+            // Nothing usable twice. One control may still do it. If not, work it out from the screen, a step at a time.
+            if let line = try await pick(goal) { return line }
             return "@look " + String(decoding: try JSONEncoder().encode(goal), as: UTF8.self)
         }
     }
@@ -287,7 +298,24 @@ extension Agent {
             if desk.screen.entries.values.contains(where: \.actionable) { break }
             try await Task.sleep(for: .milliseconds(80))
         } while ContinuousClock.now < deadline
-        return try await choose(goal, after: memory.performed.last ?? "") { $0.actionable }
+        let done = memory.performed.last ?? ""
+        if let found = try await choose(goal, after: done, among: { $0.actionable }) { return found }
+        return try await uncover(goal, after: done)
+    }
+
+    // Calls and players hide their controls until the pointer moves over the window.
+    // Only what that brings up is new: the rest was already turned down.
+    private func uncover(_ goal: String, after done: String) async throws -> String? {
+        guard desk.mode == .drive, let frame = desk.screen.window?.frame, let middle = desk.map.toShot(frame.midX, frame.midY) else { return nil }
+        let before = Set(desk.screen.entries.values.compactMap { $0.actionable ? $0.name : nil })
+        for step in [0, 16] { _ = try await desk.perform(.move(x: middle.x + step, y: middle.y + step)) }
+        let deadline = ContinuousClock.now + .milliseconds(600)
+        repeat {
+            _ = desk.observe()
+            if let line = try await choose(goal, after: done, among: { $0.actionable && $0.name.map { !before.contains($0) } == true }) { return line }
+            try await Task.sleep(for: .milliseconds(60))
+        } while ContinuousClock.now < deadline
+        return nil
     }
 
     // The last click of a request may have opened a sheet, menu or dialog.

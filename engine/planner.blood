@@ -226,7 +226,10 @@ priv fn known_keys(keys: str, request: str) -> bool {
                  "escape", "return", "tab", "delete"] {
         if shortcut(name) == keys && mentions(request, name) { return true }
     }
-    if " space up down left right enter return tab esc delete cmd+p cmd+q cmd+n ".contains(" $keys ") { return true }
+    if " space up down left right enter return tab esc cmd+n ".contains(" $keys ") { return true }
+    if keys == "cmd+p" { return has_any(request, "print printer paper press") }
+    if keys == "cmd+q" { return has_any(request, "quit close exit press") }
+    if keys == "delete" { return has_any(request, "delete remove erase clear backspace press") }
     let s = spaced(request)
     s.contains(" press ") || s.contains(" command ") || s.contains(" control ") || s.contains(" option ") || s.contains(" shortcut ")
 }
@@ -783,6 +786,9 @@ test "a shortcut has to do what was asked" {
 
 test "guessed shortcuts and skipped parts go back to the model" {
     assert sample("turn my camera off", "pressKeys\tcmd+shift+k").starts_with("revise\ncmd+shift+k is a guessed shortcut")
+    assert sample("pause the film", "pressKeys\tcmd+p").starts_with("revise\ncmd+p is a guessed shortcut")
+    assert sample("print this", "pressKeys\tcmd+p") == "run\npress cmd+p"
+    assert sample("quit", "pressKeys\tcmd+q") == "run\npress cmd+q"
     assert sample("press command shift K", "pressKeys\tcmd+shift+k") == "run\npress cmd+shift+k"
     assert sample("close this tab and reload the next one", "pressKeys\tcmd+w") == "revise\nThe plan leaves out reloading."
     assert sample("open my photos folder", "openFolder\tDocuments/Work").starts_with("revise\nThe user never named")

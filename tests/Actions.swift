@@ -103,5 +103,11 @@ import FreefallCore
         try expect(try await shows("Two pears"), "switched to the window behind")
         let root = AXNode.application(pid: pid_t(CommandLine.arguments[1])!)
         try expect(root.attr(kAXFocusedWindowAttribute).map { AXNode($0 as! AXUIElement).title } == "Basket", "it is in front")
+        if ProcessInfo.processInfo.environment["WITH_MODEL"] == "1" {
+            _ = try await drive.switchTo("TernRoom: Evening film")
+            try expect(try await shows("The film is running") && !eye.desk.screen.labels.contains("Hold the picture"), "a control that hides is not listed")
+            _ = try await Agent(mode: .drive, target: "TernRoom") { print("   ", $0) }.run("freeze the movie")
+            try expect(try await shows("The film is held"), "found by moving the pointer over the window")
+        }
     }
 }

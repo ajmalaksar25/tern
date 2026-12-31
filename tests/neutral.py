@@ -6,9 +6,9 @@ NAMES = """meet teams zoom webex skype facetime slack discord whatsapp telegram 
 spotify youtube netflix facebook instagram twitter linkedin reddit amazon trello jira asana dropbox chrome safari firefox
 comet brave edge opera arc keynote numbers pages textedit quicktime shortcuts photoshop excel word powerpoint xcode vscode""".split()
 # Everyday words that are also names count only when written as a name.
-WORDS = {"meet", "teams", "zoom", "edge", "arc", "opera", "word", "pages", "numbers", "shortcuts", "brave", "comet", "excel"}
+WORDS = {"meet", "teams", "zoom", "edge", "arc", "opera", "word", "pages", "numbers", "shortcuts", "brave", "comet", "excel", "chrome"}
 root = pathlib.Path(__file__).parent.parent
-files = [*root.glob("engine/*.blood"), *(root / "mac" / f"{n}.swift" for n in "Agent Planner Intent Windows Context Evidence Tools Desktop Folders".split())]
+files = [*root.glob("engine/*.blood"), *(root / "mac" / f"{n}.swift" for n in "Agent Planner Intent Windows Context Evidence Tools Desktop Folders Browser".split())]
 bad = []
 for path in files:
     in_test = False

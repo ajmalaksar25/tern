@@ -42,7 +42,7 @@ import FreefallClient
         precondition(!Decision.choices(guide: false, ids: [], board: false).contains("click"))
         precondition(!Decision.choices(guide: true, ids: [1], board: true).contains("open"))
         precondition(Decision.choices(guide: false, ids: [1], board: true).contains("connectCards"))
-        for name in ["Notes.app", "com.apple.Safari", "main.py", "invoice.zip", "not.a.tld", "~/Projects", "draw.io", "file:///tmp/x", "https://user@example.org"] {
+        for name in ["Notes.app", "com.apple.Safari", "main.py", "invoice.zip", "not.a.tld", "~/Projects", "file:///tmp/x", "https://user@example.org"] {
             precondition(Web.link(name) == nil, name)
         }
         let url = URL(string: "https://example.org/Case")!

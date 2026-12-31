@@ -34,6 +34,9 @@ enum Web {
 
     // Same suffix data as Freefall's open_links. Leave local paths, bundle
     // identifiers and common file-like endings to the native resolver.
+    // Installed apps whose own name looks like an address.
+    private static let dotted = Set(Executor.installedApplications().map { $0.deletingPathExtension().lastPathComponent.lowercased() }.filter { $0.contains(".") })
+
     static func link(_ raw: String) -> URL? {
         let explicit = raw.lowercased().hasPrefix("https://") || raw.lowercased().hasPrefix("http://")
         guard explicit || raw.contains("."),
@@ -44,7 +47,7 @@ enum Web {
         guard parts.count > 1, let suffix = parts.last, webSuffixes.contains(suffix),
               !["app","exe","txt","md","pdf","docx","xlsx"].contains(suffix),
               !(parts.count > 2 && ["com","org","net","io"].contains(parts[0])),
-              !["zoom.us","draw.io","battle.net"].contains(host),
+              !dotted.contains(host),
               !(parts.count == 2 && "am bz cc java mk ml mm mov pl pm ps py rs sc sh so tf zip".split(separator:" ").contains(Substring(suffix))),
               host.range(of: #"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]+$"#, options: .regularExpression) != nil else { return nil }
         return url

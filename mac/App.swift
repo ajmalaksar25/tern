@@ -677,5 +677,9 @@ import Carbon
         hud.update(.idle)
         show("Hold \(library.modifiers)Space to talk")
     }
-    func applicationWillTerminate(_ notification: Notification) { pauseInput(.quit) }
+    func applicationWillTerminate(_ notification: Notification) {
+        pauseInput(.quit)
+        // Browsers were asked to describe their pages. Leave them as they were.
+        SecureFieldMask.restoreManualAccessibility()
+    }
 }

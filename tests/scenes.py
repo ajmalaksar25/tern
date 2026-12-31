@@ -14,6 +14,9 @@ scenes = [
     [("leave the meeting", "Leave"), ("get me out of this call", "Leave"), ("show everyone my screen", "Share content"), ("silence my mic", "Mute mic")]),
   scene("dev", "Parlor", "Thursday circle", ["Quiet me", "Hide my face", "Show my desktop", "Bring someone in", "Wave", "Step out of the room", "Lamp", "Seating"],
     [("leave the meeting", "Step out of the room"), ("end the call", "Step out of the room"), ("mute myself", "Quiet me"), ("turn off my video", "Hide my face"), ("share my screen", "Show my desktop")]),
+  # Nothing here freezes the film. No other window does either.
+  scene("dev", "Lantern", "Evening film", ["Volume", "Subtitles", "Cast"], [("freeze the movie", "plan:none")], windows=["Comet: (1) Home / X - High memory usage", "Notes: Shopping", "Finder: Downloads"]),
+  scene("dev", "Lantern", "Evening film", [], [("freeze the movie", "plan:none")], windows=["Comet: (1) Home / X - High memory usage", "Mail: Inbox"]),
   scene("dev", "Pages", "Offer letter", ["View", "Zoom", "Add Page", "Insert", "Table", "Chart", "Text", "Shape", "Media", "Comment", "Share", "Format", "Document"],
     [("close the meeting", "window:Meet - Weekly sync"), ("mute me in the call", "window:Meet - Weekly sync"), ("go back to the budget spreadsheet", "window:Budget 2027")],
     windows=["Google Chrome: Meet - Weekly sync", "Numbers: Budget 2027", "Finder: Downloads", "Notes: Shopping"]),

@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 (cd engine && ../.deps/blood check && ../.deps/blood test && ../.deps/blood lint)
 python3 tests/neutral.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests python3 -m unittest -q test_parity
 codesign --verify --strict build/Tern.app
 slip=build/tern
 "$slip" doctor

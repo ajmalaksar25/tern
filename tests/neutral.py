@@ -8,7 +8,7 @@ comet brave edge opera arc keynote numbers pages textedit quicktime shortcuts ph
 # Everyday words that are also names count only when written as a name.
 WORDS = {"meet", "teams", "zoom", "edge", "arc", "opera", "word", "pages", "numbers", "shortcuts", "brave", "comet", "excel", "chrome"}
 root = pathlib.Path(__file__).parent.parent
-files = [*root.glob("engine/*.blood"), *(root / "mac" / f"{n}.swift" for n in "Agent Planner Intent Windows Context Evidence Tools Desktop Folders Browser".split())]
+files = [*root.glob("engine/*.blood"), *(root / "mac" / f"{n}.swift" for n in "Agent Planner Intent Windows Context Evidence Tools Desktop Folders Browser Media".split())]
 bad = []
 for path in files:
     in_test = False

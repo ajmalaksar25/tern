@@ -120,9 +120,9 @@ struct Screen {
         return try await SCScreenshotManager.captureImage(in: rect)
     }
 
-    static func read(_ image: CGImage, in r: CGRect) throws -> [(String, CGRect)] {
+    static func read(_ image: CGImage, in r: CGRect, carefully: Bool = false) throws -> [(String, CGRect)] {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
+        request.recognitionLevel = carefully ? .accurate : .fast
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
         return (request.results ?? []).compactMap { item in

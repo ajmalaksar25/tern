@@ -5,8 +5,9 @@ import AppKit
 import ScreenCaptureKit
 
 func clip(_ path: String) {
-    // 20 s at 30 fps: moving grey, red from 12.0 to 12.97 s.
-    let url = URL(fileURLWithPath: path); 
+    // 20 s at 30 fps: moving grey, a zebra from 5 to 7 s, red from 12.0 to 12.97 s, words from 15 to 17 s, black from 18 to 19 s.
+    let url = URL(fileURLWithPath: path)
+    let zebra = NSImage(contentsOfFile: "/Library/User Pictures/Animals/Zebra.heic")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
     let w = try! AVAssetWriter(url: url, fileType: .mov)
     let i = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 360])
     let a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 640, kCVPixelBufferHeightKey as String: 360])
@@ -15,9 +16,14 @@ func clip(_ path: String) {
       while !i.isReadyForMoreMediaData { usleep(2000) }
       var b: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, a.pixelBufferPool!, &b); CVPixelBufferLockBaseAddress(b!, [])
       let c = CGContext(data: CVPixelBufferGetBaseAddress(b!), width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b!), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-      let red = f >= 360 && f < 389
-      c.setFillColor(red ? CGColor(red: 0.9, green: 0.05, blue: 0.05, alpha: 1) : CGColor(gray: 0.35, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
-      if !red { c.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.7, alpha: 1)); c.fill(CGRect(x: f % 600, y: 140, width: 60, height: 60)) }
+      let red = (360..<389).contains(f), black = (540..<570).contains(f)
+      c.setFillColor(red ? CGColor(red: 0.9, green: 0.05, blue: 0.05, alpha: 1) : CGColor(gray: black ? 0 : 0.35, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
+      if !red, !black { c.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.7, alpha: 1)); c.fill(CGRect(x: f % 600, y: 140, width: 60, height: 60)) }
+      if (150..<210).contains(f) { c.draw(zebra, in: CGRect(x: 140, y: 0, width: 360, height: 360)) }
+      if (450..<510).contains(f) {
+          NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+          ("Thank you for watching" as NSString).draw(at: NSPoint(x: 130, y: 230), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 34), .foregroundColor: NSColor.white])
+      }
       CVPixelBufferUnlockBaseAddress(b!, []); a.append(b!, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: 30))
     }
     i.markAsFinished(); let s = DispatchSemaphore(value: 0); w.finishWriting { s.signal() }; s.wait(); guard w.status == .completed else { fatalError("no clip") }

@@ -24,8 +24,12 @@ FIELDS = ["case", "trial", "product", "version", "outcome", "evidence", "elapsed
 def catalog(source=CATALOG):
     cases = {}
     automated = []
+    listed = False  # the page has other tables too
     for line in source.read_text().splitlines():
         if not line.startswith("| ") or line.startswith("| Case |"):
+            listed = line.startswith("| Case |") or listed and line.startswith("|")
+            continue
+        if not listed:
             continue
         key, target, mode, task, check = [cell.strip() for cell in line.strip("|").split("|")]
         if not key or key in cases or mode not in ("Fixture", "Desktop") or not task or not check:

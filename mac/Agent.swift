@@ -368,6 +368,11 @@ final class Agent {
         }
         // What "this" is has to be read off the screen before anything is planned.
         if !raw, !forcePlanner, !verify, canPlan, !needsScreen(goal), try pointsAtScreen(lines) { lines = "" }
+        // "Go to the part where" sounds like opening something, until a video is in front.
+        if !raw, !forcePlanner, !verify, canPlan, !lines.isEmpty, Planner.moment(goal, video: true) {
+            _ = desk.observe()
+            if Planner.moment(goal, video: desk.video != nil) { lines = "" }
+        }
         // "open my facebook" names no installed app. It may still be a website.
         if !raw, !forcePlanner, !verify, canPlan, !needsScreen(goal), try unknownApp(lines), case .open(let name) = try desk.parse(lines) {
             // Under the name it is known by, after the user's own corrections.

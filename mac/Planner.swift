@@ -34,12 +34,30 @@ enum Planner {
     ]
 
     // Some tools are shown only to a request that could mean them. A small model uses whatever it is offered.
-    static func offered(_ request: String) -> [(name: String, use: String)] {
+    static func offered(_ request: String, video: Bool) -> [(name: String, use: String)] {
         let file = #"\b(open|show|view|bring up|pull up)\b.*(\b(file|pdf|spreadsheet|presentation)\b|\w\.(?!com\b|org\b|net\b)[a-z]\w{1,4}\b)"#
-        let moment = #"\b(go|jump|skip|scrub|seek|move|take me|find|stop|pause)\b.*\b(frame|scene|moment|part|point|shot|bit)\b"#
         let table = #"\b(copy|put|paste|move|import|extract|get)\b.*\btable\b"#
-        let hidden = [("openFile", file), ("findMoment", moment), ("copyTable", table)].filter { request.range(of: $0.1, options: [.regularExpression, .caseInsensitive]) == nil }.map(\.0)
+        var hidden = [("openFile", file), ("copyTable", table)].filter { request.range(of: $0.1, options: [.regularExpression, .caseInsensitive]) == nil }.map(\.0)
+        // A video has moments, and no search field.
+        hidden += moment(request, video: video) ? ["searchHere", "webSearch"] : ["findMoment"]
         return tools.filter { !hidden.contains($0.name) }
+    }
+
+    // "The frame where" is always about a video. "The part where" is when one is in front.
+    static func moment(_ request: String, video: Bool) -> Bool {
+        func says(_ pattern: String) -> Bool { request.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        let seek = "go|jump|skip|scrub|seek|move|take me|stop|pause"
+        return says(#"\b(\#(seek)|get|find|show)\b.*\b(frame|scene|shot)\b"#) || video && (says(#"\b(\#(seek))\b.*\b(when|where)\b"#)
+            || says(#"\b(\#(seek)|get|find|show)\b.*\b(moment|part|point|bit|second|time) (where|when|with|that|of|the|an?|it)\b"#))
+    }
+
+    // What the video shows then, in the user's own words. Nil when there is more to
+    // the request, or nothing in it that can be looked for.
+    static func sight(_ request: String) -> String? {
+        guard request.range(of: #"\b(and|then)\b|,.*\bto\b.*,"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        let mark = request.range(of: #"\b(where|when|with|that|of|moment|part|point|bit|second|time)\b"#, options: [.regularExpression, .caseInsensitive])
+        let words = (mark.map { String(request[$0.upperBound...]) } ?? request).trimmingCharacters(in: .whitespaces)
+        return Sight(words) == nil ? nil : words
     }
 
     static func rules(_ tools: [(name: String, use: String)]) -> String {
@@ -61,8 +79,7 @@ enum Planner {
         """
     }
 
-    static func write(_ prompt: String, _ request: String) async throws -> String {
-        let tools = offered(request)
+    static func write(_ prompt: String, _ tools: [(name: String, use: String)]) async throws -> String {
         let step = DynamicGenerationSchema(name: "Step", properties: [
             .init(name: "tool", schema: .init(name: "Tool", anyOf: tools.map(\.name))),
             .init(name: "argument", schema: .init(type: String.self))
@@ -87,7 +104,7 @@ struct Scene {
     var windows = [String]()    // "Browser: Weekly sync", never the one in front
     var said = ""
     var title = "", selected = "", field = ""
-    var browsing = false
+    var browsing = false, video = false
     var text = [String]()       // what can be read in the window, in reading order
 
     // What "this", "that link" or "her" can stand for.
@@ -109,13 +126,15 @@ extension Planner {
         let said = scene.said
         // The controls in front mean nothing to a request about another app.
         let apps = try Blood.named(goal, model.names), elsewhere = !apps.isEmpty && !apps.contains(scene.front)
+        let video = scene.video && !elsewhere
+        let known = video && moment(goal, video: true) ? sight(goal).map { "findMoment\t\($0)" } : nil
         let listed = elsewhere ? [] : Array(try Blood.rank(goal, scene.controls, only: unknown).prefix(120))
         var prompt = "\(scene.said)\nApp in front: \(scene.front)"
             + (listed.isEmpty ? "" : "\nControls: " + listed.joined(separator: ", "))
             + (scene.windows.isEmpty || unknown ? "" : "\nOther open windows: " + scene.windows.joined(separator: ", "))
         for attempt in 0..<2 {
             let raw: String
-            do { raw = try await model.write(prompt + "\nRequest: \(goal)", goal) }
+            do { raw = if let known, attempt == 0 { known } else { try await model.write(prompt + "\nRequest: \(goal)", offered(goal, video: video)) } }
             catch {
                 // The model would not plan this. It may still match one control.
                 try Task.checkCancellation()
@@ -267,6 +286,7 @@ extension Agent {
             entry.actionable ? entry.name.map { "\($0) (\(entry.info.role.dropFirst(2)))" } : nil
         }
         desk.context(into: &scene)
+        scene.video = desk.video != nil
         // A test or a background run is bound to one app.
         if desk.executor.targetApp == nil {
             let here = desk.screen.window?.title ?? ""

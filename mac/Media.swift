@@ -1,6 +1,8 @@
 import AVFoundation
 import AppKit
+import NaturalLanguage
 import PDFKit
+import UniformTypeIdentifiers
 import Vision
 import FreefallClient
 import FreefallCore
@@ -34,10 +36,18 @@ struct Sight {
             kind = .words(words)
         } else {
             let known = Set(ClassifyImageRequest().supportedIdentifiers)
-            let said = Set(phrase.lowercased().split { !$0.isLetter }.flatMap { word in [String(word), word.hasSuffix("s") ? String(word.dropLast()) : String(word)] })
+            // Only nouns: "you can see a beach" has no can in it.
+            let tagger = NLTagger(tagSchemes: [.lexicalClass])
+            tagger.string = phrase
+            let nouns = tagger.tags(in: phrase.startIndex..<phrase.endIndex, unit: .word, scheme: .lexicalClass, options: [.omitPunctuation, .omitWhitespace])
+                .filter { $0.0 == .noun }.map { phrase[$0.1].lowercased() }
+            let said = Set(nouns.flatMap { [$0, $0.hasSuffix("s") ? String($0.dropLast()) : $0] })
+                .subtracting(["screen", "video", "frame", "scene", "picture", "image", "shot", "moment", "part"])
             let things = known.filter { !said.isDisjoint(with: $0.split(separator: "_").map(String.init)) }
-            guard !things.isEmpty else { return nil }
-            kind = .thing(things.sorted())
+            if !things.isEmpty { kind = .thing(things.sorted()) }
+            // "Shows Thank you" names nothing to look for, so those are the words.
+            else if let words = first(#"\b(?:shows?|displays?|words?|title|text)\s+(.+?)[.?!]*$"#) { kind = .words(words) }
+            else { return nil }
         }
     }
 
@@ -61,7 +71,10 @@ struct Sight {
             }
             return Double(hits) >= Double(side * side) * 0.6
         case .words(let words):
-            let seen = try Screen.read(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height)).map(\.0).joined(separator: " ")
+            // The quick reader runs words together. It only tells whether there is any text to read well.
+            let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            guard try !Screen.read(image, in: whole).isEmpty else { return false }
+            let seen = try Screen.read(image, in: whole, carefully: true).map(\.0).joined(separator: " ")
             func plain(_ text: String) -> String { text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") }
             return " \(plain(seen)) ".contains(" \(plain(words)) ")
         case .thing(let names):
@@ -140,6 +153,15 @@ enum Table {
     }
 }
 
+extension Desktop {
+    // The video in the window in front, if it shows one from this Mac.
+    var video: URL? {
+        guard let file = (screen.window?.attr("AXDocument") as? String).flatMap(URL.init(string:)), file.isFileURL,
+              UTType(filenameExtension: file.pathExtension)?.conforms(to: .audiovisualContent) == true else { return nil }
+        return file
+    }
+}
+
 extension Agent {
     // Go to a moment of the video in front. Any player that names its file and
     // has a timeline will do.
@@ -148,8 +170,7 @@ extension Agent {
         _ = desk.observe()
         let deadline = ContinuousClock.now + desk.patience
         func video() -> (URL, AXNode)? {
-            guard let window = desk.screen.window, let file = (window.attr("AXDocument") as? String).flatMap(URL.init(string:)), file.isFileURL,
-                  let slider = Self.timeline(window) else { return nil }
+            guard let file = desk.video, let slider = desk.screen.window.flatMap(Self.timeline) else { return nil }
             return (file, slider)
         }
         var found = video()

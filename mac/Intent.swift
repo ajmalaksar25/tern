@@ -16,7 +16,7 @@ struct IntentModel {
         return try answer.content.value(String.self, forProperty: "choice")
     }
 
-    var write: (String, String) async throws -> String = Planner.write
+    var write: (String, [(name: String, use: String)]) async throws -> String = Planner.write
 
     // A choice that follows a few words about what is wanted, which is what lets
     // a small model connect "hang up" with "Leave call".

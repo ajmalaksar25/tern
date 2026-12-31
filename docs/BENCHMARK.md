@@ -4,23 +4,25 @@ Test the union of [Skydive for Mac](https://help.openai.com/en/articles/20001745
 
 **S** draws on the Skydive guide and [launch examples](https://openai.com/index/meet-skydive/). **C** draws on HeyClicky and its [Mac changelog through 1.1.7](https://www.hiclicky.com/changelog). **Both** covers overlapping capabilities. These labels identify why we test a task, never a claim that either competitor passed the specific prompt. The [old public Clicky source](https://github.com/farzaa/clicky) predates the commercial app.
 
-**Tern 0.5.1 · 31 December 2026 · macOS 27.3**
+**Tern 0.5.2 · 31 December 2026 · macOS 27.3**
 
 11/11 local checks passed. Ten [public everyday tasks](https://openskydive.bot/benchmarks) for this kind of agent, run in the real apps and read back separately:
 
 | Task | Result | Time |
 |---|---|---:|
-| Turn on Dark Mode | Pass | 2.2 s |
-| Rename five photos | Pass | 1.8 s |
-| Write a web page in TextEdit, save it, open it in Safari | Pass | 10.2 s |
-| Play 2048 with the arrow keys | Pass, on a local stand-in page | 8.4 s |
-| Find the red frame in QuickTime | Pass | 2.7 s |
-| Copy a PDF table into a new Numbers sheet | Not tried in Numbers. The same request passes with TextEdit in 4.8 s, or about 30 s the first time | |
+| Turn on Dark Mode | Pass | 1.7 s |
+| Rename five photos | Pass | 2.2 s |
+| Write a web page in TextEdit, save it, open it in Safari | Pass | 10.6 s |
+| Play 2048 with the arrow keys | Pass, on a local stand-in page | 8.0 s |
+| Find the red frame in QuickTime | Pass | 1.1 s |
+| Copy a PDF table into a new Numbers sheet | Not tried in Numbers. The same request passes with TextEdit in 5.1 s, or about 30 s the first time | |
 | Write a letter in Pages | Blocked by a Contacts question from macOS | |
 | Add a reminder | Plan is right. Never saved, access not granted yet | |
 | Keynote chart, new Shortcut | No working plan yet | |
 
 So 5 of 10 work today. Each pass is one run. No other product was run alongside.
+
+Finding a zebra, the words “Thank you” and a black screen in the same made-up video also passed, in 1.3 to 1.6 s each.
 
 **Tern 0.4.5 · 30 December 2026 · macOS 27.3**
 

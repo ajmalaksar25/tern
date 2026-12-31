@@ -83,20 +83,26 @@ def names():
 
 def fixture(*args): return sh(ROOT / "build/fixtures", *args, timeout=60)
 
-def red():
+def moment(said, start, end, share=0):
     DESK.mkdir(exist_ok=True)
     fixture("clip", DESK / "clip.mov")
     sh("open", "-a", "QuickTime Player", DESK / "clip.mov")
     def slider(): return script('tell application "System Events" to get value of slider 1 of group 1 of window 1 of process "QuickTime Player"')
     until(slider, 10)
-    yield "In QuickTime, go to the frame where the screen turns red."
+    yield said
     def now():
         try: return float(slider())
         except ValueError: return -1
     first = now(); time.sleep(0.5)
-    share = float(fixture("seen", sh("pgrep", "-x", "QuickTime Player")) or -1)
-    yield first == now() and 11.95 <= first < 13 and share > 0.5, f"at {first} s, {share:.0%} of the window is red"
+    red = float(fixture("seen", sh("pgrep", "-x", "QuickTime Player")) or -1)
+    yield first == now() and start - 0.05 <= first < end and red >= share, f"at {first} s, wanted {start} to {end}, {red:.0%} of the window is red"
     close("QuickTime Player")
+
+# The times are the ones the clip was made with.
+def red(): yield from moment("In QuickTime, go to the frame where the screen turns red.", 12, 13, 0.5)
+def zebra(): yield from moment("Go to the part where a zebra appears.", 5, 7)
+def words(): yield from moment("Find the scene where it says Thank you.", 15, 17)
+def black(): yield from moment("Skip to the moment the screen goes black.", 18, 19)
 
 CELLS = ["Region", "Units", "Revenue", "North", "120", "4,310.50", "South", "98", "3,275.00", "West", "143", "5,018.75"]
 
@@ -135,7 +141,7 @@ def game():
         yield bool(count) and int(count[1]) >= 20, title()
         chrome.terminate(); chrome.wait(10)
 
-TASKS = dict(dark=dark, names=names, web=web, letter=letter, game=game, red=red, cells=cells)
+TASKS = dict(dark=dark, names=names, web=web, letter=letter, game=game, red=red, zebra=zebra, words=words, black=black, cells=cells)
 
 def main():
     names = [n for n in sys.argv[1:] if n != "-v"] or list(TASKS)

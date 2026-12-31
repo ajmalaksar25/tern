@@ -38,6 +38,19 @@ fetch .deps/vad.gz 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fb
 gzip -dc .deps/en.gz > models/en.tzf
 gzip -dc .deps/vad.gz > models/vad.onnx
 
+# Smart Turn v3.2 (BSD-2) ships already compiled for Core ML.
+turn=https://huggingface.co/aufklarer/Smart-Turn-v3.2-CoreML/resolve/75f069717f500947195fa1945c46ddb472559cff
+mkdir -p models/smart_turn.mlmodelc/analytics models/smart_turn.mlmodelc/weights
+fetch models/SMART-TURN-LICENSE db31415d226689aaf6fa6274da0416171edb70ca7ebf97bd3d99d8d8b88cd34e "$turn/LICENSE"
+while read -r hash file; do
+  fetch "models/smart_turn.mlmodelc/$file" "$hash" "$turn/smart_turn.mlmodelc/$file"
+done <<'PINS'
+9245ac99889c9d738cba6c89da9e851fd16488bf8effbc15a109d06b401c9383 coremldata.bin
+41a6d9ac0f7d01d738e56ecdf4435e55f139591541b7cf1a4dba6b9ce2f1c9ef model.mil
+1646746d0029e78d26be065e62602d4f89e51013ec238b653adf7d7d21057f89 analytics/coremldata.bin
+b6295316741a0149e1fcab7cdf030e1b9bfb0eef778207accee91a2a9703a39c weights/weight.bin
+PINS
+
 # Only upstream TinyASR uses Cargo. The application links its static C ABI.
 if [ -z "${TINYASR_LIB:-}" ]; then
   (cd .deps/asr && PATH="$HOME/.cargo/bin:$PATH" nice -n 12 cargo build --offline -j 1 --release --lib --features c-api)

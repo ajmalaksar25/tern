@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 asr=${TINYASR_LIB:-.deps/asr/target/release/libtinyasr.a}
 export BLOOD_JOBS=1
-[ -f models/vad.onnx ] && [ -x .deps/blood ] && [ -f "$asr" ] || bash setup.sh
+[ -f models/vad.onnx ] && [ -f models/smart_turn.mlmodelc/weights/weight.bin ] && [ -x .deps/blood ] && [ -f "$asr" ] || bash setup.sh
 app=build/Tern.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources"
 (cd engine && ../.deps/blood check && ../.deps/blood build slip --emit staticlib --opt s --emit-header ../build/engine.h -o ../build/libslip.a)
@@ -20,11 +20,13 @@ grep -q webSuffixes build/Suffixes.swift
 bash build-swift.sh
 nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -Osize -whole-module-optimization -parse-as-library \
   -I build -I .deps/asr/include -import-objc-header mac/Bridge.h \
-  mac/{Agent,Intent,AppNames,Browser,Board,Vocabulary,Folders,Desktop,Speech,Design,HUD,Library,App}.swift build/Suffixes.swift build/Freefall{Core,Client}.o build/libslip.a \
+  mac/{Agent,Intent,AppNames,Browser,Board,Vocabulary,Folders,Desktop,Speech,Turn,Voice,Design,HUD,Library,App}.swift build/Suffixes.swift build/Freefall{Core,Client}.o build/libslip.a \
   "$asr" -Xlinker -dead_strip -o "$app/MacOS/Tern"
 strip -x "$app/MacOS/Tern"
 cp mac/Info.plist "$app/"
 cp models/en.tzf models/vad.onnx .deps/THIRD-PARTY-NOTICES.md .deps/UNICODE-LICENSE.txt FREEFALL-LICENSE "$app/Resources/"
+cp -R models/smart_turn.mlmodelc "$app/Resources/"
+cp models/SMART-TURN-LICENSE "$app/Resources/"
 cp .deps/LICENSE "$app/Resources/BLOOD-LICENSE"
 cp .deps/asr/LICENSE "$app/Resources/TINYASR-LICENSE"
 bash tools/sign.sh build/Tern.app

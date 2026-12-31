@@ -1,0 +1,702 @@
+namespace slip
+
+// The model writes the steps of a request. Blood grounds each one in what
+// the user said and what is installed, then checks that nothing is missing.
+// Steps arrive as "tool\targument", with \r standing for a line break.
+
+priv struct Facts { front: str, said: str, apps: str, windows: str }
+
+priv fn alnum(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c >= 128
+}
+
+// Lowercase words separated by single spaces, with a space at both ends, so
+// that a phrase can be found with one `contains`.
+priv fn spaced(text: str) -> str {
+    let s = lower(text)
+    let b = std.bytes.of_str(s)
+    for i in 0..b.len() { if !alnum(b[i]) { b[i] = 32 } }
+    let words = Vec.new<str>()
+    let flat = std.text.from_utf8(b) ?? ""
+    for w in flat.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    " ${std.text.join(words, " ")} "
+}
+
+priv fn compact(text: str) -> str { spaced(text).replace(" ", "") }
+
+// "mic" and "microphone" are related, "it" and "item" are not.
+priv fn related(a: str, b: str) -> bool {
+    a == b || (a.len() > 2 && b.len() > 2 && (a.starts_with(b) || b.starts_with(a)))
+}
+
+priv fn filler(w: str) -> bool {
+    " the a an and or for to of in on at my me it this that with from button link tab menu app new ".contains(" $w ")
+}
+
+priv fn mentions(text: str, phrase: str) -> bool {
+    let words = spaced(text)
+    let wanted = spaced(phrase)
+    for w in wanted.split(" ") {
+        if w.is_empty() || filler(w) { continue }
+        for t in words.split(" ") { if !t.is_empty() && !filler(t) && related(t, w) { return true } }
+    }
+    false
+}
+
+// "Make a note" does not name Notes, but it is a better guess than an app nobody mentioned.
+priv fn hinted(request: str, apps: str) -> str {
+    for t in spaced(request).split(" ") {
+        if t.len() < 4 { continue }
+        for app in apps.lines() { if lower(app) == t || lower(app) == "${t}s" { return app.clone() } }
+    }
+    ""
+}
+
+// The installed name for a spoken one. A short form such as "Chrome" counts
+// when it names a single app.
+priv fn installed(name: str, apps: str) -> str {
+    let q = spaced(app_name(name))
+    if q.trim().is_empty() { return "" }
+    let found = ""
+    for app in apps.lines() {
+        let a = spaced(app)
+        if a == q || compact(a) == compact(q) { return app.clone() }
+        // Speech splits names: "quick time" is the start of QuickTime Player.
+        if a.contains(q) || (q.trim().contains(" ") && compact(a).starts_with(compact(q))) { found = if found.is_empty() { app.clone() } else { "?" } }
+    }
+    if found == "?" { "" } else { found }
+}
+
+@export("slip_installed")
+pub fn installed_ffi(name: [u8], apps: [u8], mut dest: [u8]) -> u64 {
+    send(installed(std.text.from_utf8_slice(name) ?? "", std.text.from_utf8_slice(apps) ?? ""), mut dest)
+}
+
+test "a spoken name finds the installed one" {
+    let apps = "Whisperer\nTextEdit\nQuickTime Player\nOrchardStand\nGoogle Chrome\nChrome Remote"
+    assert installed("text edit", apps) == "TextEdit"
+    assert installed("quick time", apps) == "QuickTime Player"
+    assert installed("orchard's tand", apps) == "OrchardStand"
+    assert installed("chrome", apps) == ""
+    assert installed("google chrome", apps) == "Google Chrome"
+    assert installed("tern", apps) == ""
+}
+
+// Apps the user asked for by name. The word before the name decides, since
+// "Notes" and "Music" are also ordinary words.
+priv fn named_apps(request: str, apps: str) -> Vec<str> {
+    let s = spaced(request)
+    let out = Vec.new<str>()
+    for app in apps.lines() {
+        let a = spaced(app)
+        if a.trim().is_empty() { continue }
+        let forms = Vec.new<str>()
+        forms.push(a.clone())
+        for w in a.split(" ") {
+            if w.len() > 3 && installed(w, apps) == app { forms.push(" $w ") }
+        }
+        let hit = false
+        for form in forms {
+            for cue in ["open", "open the", "open my", "launch", "start", "use", "using", "in", "on", "to", "with", "into", "meant", "up"] {
+                if s.contains(" $cue$form") { hit = true }
+            }
+        }
+        if hit { out.push(app.clone()) }
+    }
+    out
+}
+
+// Words with an inner dot, such as example.org/Docs. Numbers are not addresses.
+priv fn addresses(request: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let flat = request.replace("\n", " ")
+    for raw in flat.split(" ") {
+        let w = raw.clone()
+        while w.ends_with(".") || w.ends_with(",") || w.ends_with("?") || w.ends_with("!") || w.ends_with("\"") {
+            w = w[0..w.len()-1].clone()
+        }
+        while w.starts_with("\"") { w = w[1..w.len()].clone() }
+        let h = host(w)
+        let dot = h.find(".") ?? h.len()
+        if dot == 0 || dot + 2 >= h.len() { continue }
+        let c = h.byte(h.len()-1)
+        if c >= 97 && c <= 122 { out.push(move w) }
+    }
+    out
+}
+
+@export("slip_addresses")
+pub fn addresses_ffi(text: [u8], mut dest: [u8]) -> u64 { send(std.text.join(addresses(std.text.from_utf8_slice(text) ?? ""), "\n"), mut dest) }
+
+// Words taken from the screen have to be on it, or in what was said.
+priv fn grounded(phrase: str, seen: str) -> bool {
+    let known = spaced(seen)
+    for w in spaced(phrase).split(" ") { if w.len() > 3 && !known.contains(" $w ") { return false } }
+    !phrase.trim().is_empty()
+}
+
+@export("slip_grounded")
+pub fn grounded_ffi(phrase: [u8], seen: [u8]) -> bool { grounded(std.text.from_utf8_slice(phrase) ?? "", std.text.from_utf8_slice(seen) ?? "") }
+
+test "nothing is added that the screen does not say" {
+    assert grounded("invoice 204 on Friday", "Subject: Invoice 204\nremind me about this on Friday")
+    assert !grounded("Sorry, I can't help with that", "Subject: Invoice 204\nremind me about this on Friday")
+}
+
+priv fn host(address: str) -> str {
+    let s = lower(address)
+    for p in ["https://", "http://", "www."] { if s.starts_with(p) { s = s[p.len()..s.len()].clone() } }
+    let end = s.find("/") ?? s.len()
+    s[0..end].clone()
+}
+
+// Use the address as the user said it. A model may supply the ending of a
+// site they named, never a site or a page they did not.
+priv fn grounded_address(address: str, request: str, said: str) -> str {
+    let h = host(address.trim())
+    for a in addresses(request) { if host(a) == h { return a.clone() } }
+    for a in addresses(said) { if host(a) == h { return a.clone() } }
+    let heard = compact("$request $said")
+    let last = h.len()
+    for i in 0..h.len() { if h.byte(i) == 46 { last = i } }
+    if last == h.len() { return "" }
+    let name = h[0..last].clone()
+    for label in name.split(".") {
+        // "xylophone-manager.com" is a guess, not a site someone named.
+        if label.len() > 2 && !label.contains("-") && heard.contains(compact(label)) { return h }
+    }
+    ""
+}
+
+priv fn pair(a: str, b: str) -> str { "[${std.json.encode(a.trim())},${std.json.encode(b.trim())}]" }
+
+priv fn digits(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 48 && c <= 57 { out = "$out${s[i..i+1]}" } else if !out.is_empty() { break }
+    }
+    out
+}
+
+// "Desktop/photos | trip-1", also when the model writes "a to b" or "a -> b".
+priv fn rename_line(argument: str) -> str {
+    for sep in ["|", "->", " to ", " = "] {
+        let i = argument.find(sep) ?? argument.len()
+        if i == argument.len() { continue }
+        let folder = argument[0..i].trim()
+        for end in ["/*", "/"] { if folder.ends_with(end) { folder = folder[0..folder.len()-end.len()].clone() } }
+        let name = argument[i+sep.len()..argument.len()].trim()
+        for stop in [",", " to ", "->", "|", " and "] {
+            let j = name.find(stop) ?? name.len()
+            name = name[0..j].trim()
+        }
+        if !folder.is_empty() && !name.is_empty() { return "@rename ${pair(folder, name)}" }
+    }
+    ""
+}
+
+priv fn setting_line(argument: str) -> str {
+    if argument.is_empty() { return "" }
+    for sep in ["=", ":", " to ", " "] {
+        let i = if sep == " " { last_space(argument) } else { argument.find(sep) ?? argument.len() }
+        if i < argument.len() { return "@setting ${setting(argument[0..i], argument[i+sep.len()..argument.len()])}" }
+    }
+    "@setting ${setting(argument, "")}"
+}
+
+// A common shortcut counts when the request names what it does. Any other
+// chord has to come from the user.
+priv fn known_keys(keys: str, request: str) -> bool {
+    for name in ["select all", "copy", "cut", "paste", "undo", "redo", "save", "new window", "close window", "minimize", "hide app",
+                 "full screen", "find", "next tab", "previous tab", "new tab", "close tab", "reopen tab", "refresh", "reload",
+                 "go back", "go forward", "zoom in", "zoom out", "page down", "page up", "go to the top", "go to the bottom",
+                 "escape", "return", "tab", "delete"] {
+        if shortcut(name) == keys && mentions(request, name) { return true }
+    }
+    if " space up down left right enter return tab esc delete cmd+p cmd+q cmd+n ".contains(" $keys ") { return true }
+    let s = spaced(request)
+    s.contains(" press ") || s.contains(" command ") || s.contains(" control ") || s.contains(" option ") || s.contains(" shortcut ")
+}
+
+priv fn searching(request: str) -> bool {
+    let s = spaced(request)
+    for w in ["search", "find", "look", "filter", "where", "show", "check"] { if s.contains(" $w ") { return true } }
+    false
+}
+
+priv fn last_space(s: str) -> u64 {
+    let at = s.len()
+    for i in 0..s.len() { if s.byte(i) == 32 { at = i } }
+    at
+}
+
+priv fn bare_control(label: str) -> str {
+    let s = label.trim()
+    for end in [" (button)", " (link)", " (text field)", " button", " link"] {
+        if lower(s).ends_with(end) && s.len() > end.len() { s = s[0..s.len()-end.len()].trim() }
+    }
+    s
+}
+
+// Verbs that must leave a step behind. `any` lists what satisfies them.
+priv fn unmet(request: str, body: str) -> str {
+    let s = spaced(request)
+    if (s.contains(" new tab ") || s.contains(" another tab ")) && !body.contains("@web new") && !body.contains("cmd+t") { return "a new tab" }
+    for item in ["document", "note", "file", "window", "spreadsheet", "presentation", "email"] {
+        if (s.contains(" new $item ") || s.contains(" blank $item ")) && !body.contains("cmd+n") && !body.contains("@menu") && !body.contains("@name click") { return "the new $item" }
+    }
+    if s.contains(" save ") && !body.contains("@save") && !body.contains("cmd+s") && !body.contains("@menu") && !body.contains("@name click") { return "saving" }
+    if (s.contains(" reload ") || s.contains(" refresh ")) && !body.contains("cmd+r") && !body.contains("@menu") && !body.contains("@name click") { return "reloading" }
+    if s.contains(" close ") && !body.contains("cmd+") && !body.contains("@menu") && !body.contains("@name click") { return "closing" }
+    if s.contains(" rename ") && !body.contains("@rename") && !body.contains("@menu") && !body.contains("type ") { return "renaming" }
+    if s.contains(" remind ") && !body.contains("@remind") { return "the reminder" }
+    if (s.starts_with(" write ") || s.contains(" and write ") || s.contains(" type ")) && !body.contains("type ") && !body.contains("@compose") { return "writing the text" }
+    ""
+}
+
+// "run" with command lines, "revise" with what is wrong, or "ask" with a question.
+// On the last attempt, whatever is still missing is left to the screen loop.
+priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
+    let lines = Vec.new<str>()
+    let tools = Vec.new<str>()
+    let arguments = Vec.new<str>()
+    for row in steps.lines() {
+        let i = row.find("\t") ?? row.len()
+        tools.push(row[0..i].trim())
+        arguments.push(if i < row.len() { row[i+1..row.len()].trim() } else { "" })
+    }
+    let wanted = named_apps(request, facts.apps)
+    let everything = "$request ${facts.said}"
+    let opened = Vec.new<str>()
+    let searches = false
+    let moved = false
+    let clicks: u64 = 0
+    for i in 0..tools.len() {
+        if tools[i] == "webSearch" { searches = true }
+        if tools[i] == "click" && mentions(everything, arguments[i]) { clicks = clicks + 1 }
+    }
+    for i in 0..tools.len() {
+        let tool = tools[i].clone()
+        let a = arguments[i].clone()
+        // The controls the model saw belong to the window it is leaving.
+        if moved && (tool == "click" || tool == "lookAgain" || tool == "menu") { continue }
+        if tool == "openApp" || (tool == "newDocument" && !a.is_empty() && opened.is_empty()) {
+            let app = installed(a, facts.apps)
+            // An app the user named beats one that only sounds like another word of theirs.
+            let other = !wanted.is_empty() && opened.is_empty()
+            for w in wanted { if w == app { other = false } }
+            if app.is_empty() || other || !mentions(everything, app) {
+                // The model tends to repeat the app in front. Prefer the one app the user named.
+                let next = ""
+                for w in wanted {
+                    let done = false
+                    for o in opened { if o == w { done = true } }
+                    if !done && next.is_empty() { next = w.clone() }
+                }
+                if next.is_empty() && opened.is_empty() && tool == "openApp" && !mentions(everything, app) { next = hinted(request, facts.apps) }
+                if !next.is_empty() { app = next }
+                else if tool == "newDocument" { app = "" }
+                else if !app.is_empty() && (spaced(request).contains(" open ") || spaced(request).contains(" launch ")) {
+                    // They said what to open, and it was not this.
+                    if last { continue }
+                    return "revise\nThe user did not name $app."
+                }
+                else if app == facts.front || (app.is_empty() && !mentions(everything, a)) { continue }
+            }
+            if app.is_empty() && tool == "openApp" && !last && !sounds_installed(a, facts.apps) {
+                return "revise\n$a is not an installed app. If it is a website, use newTab with its address."
+            }
+            let name = if app.is_empty() { a.clone() } else { app.clone() }
+            if tool == "openApp" || !app.is_empty() {
+                lines.push("open ${std.json.encode(name)}")
+                opened.push(move name)
+            }
+            if tool == "openApp" { continue }
+        }
+        let line = match tool {
+            "newTab" => {
+                if a.is_empty() { operation("web", "new", "", "") } else {
+                    let address = grounded_address(a, request, facts.said)
+                    if !address.is_empty() { operation("web", "new", "", address) }
+                    else if searches { "" }
+                    else if last { operation("web", "find", "", request) }
+                    else { return "revise\nThe user never gave the address $a. Use webSearch for a topic, or openApp for an app." }
+                }
+            }
+            "switchTo" => {
+                let row = open_window(a, facts.windows)
+                // "That link" is in front of the user, unless they name the other window.
+                if !row.is_empty() && points(request) && !mentions(request, row) {
+                    if last { continue }
+                    return "revise\nThe user means something in the app in front, not $row."
+                }
+                if !row.is_empty() && !moved { moved = true; "@window ${std.json.encode(row)}\n@pick ${std.json.encode(request)}" }
+                else if moved { "" }
+                else {
+                    let app = installed(a, facts.apps)
+                    if app == facts.front && !app.is_empty() { "" }
+                    else if !app.is_empty() { "open ${std.json.encode(app)}" }
+                    else if last { "" }
+                    else { return "revise\nNo open window is called $a." }
+                }
+            }
+            "webSearch" => {
+                // Opening Comet does not also mean looking up "comet".
+                let repeated = a.is_empty()
+                for o in opened { if spaced(o).contains(spaced(a)) { repeated = true } }
+                if repeated { "" } else { operation("web", "find", "", a) }
+            }
+            "searchHere" => {
+                if a.is_empty() { "" }
+                else if !searching(request) {
+                    if last { continue }
+                    return "revise\nThe user did not ask to search for anything here."
+                }
+                else { "@search ${std.json.encode(a)}\n@submit" }
+            }
+            "chooseResult" => { let n = digits(a); if n.is_empty() || n == "0" { n = "1" }; "@ordinal $n" }
+            "click" => if a.is_empty() || (clicks > 0 && !mentions(everything, a)) { "" } else { "@name click ${std.json.encode(bare_control(a))}" }
+            "newDocument" => {
+                if a.is_empty() || !installed(a, facts.apps).is_empty() || !mentions(request, a) { "press cmd+n" }
+                else { "press cmd+n\n@look ${std.json.encode("name the new item $a")}" }
+            }
+            "typeText" => if a.is_empty() { "" } else { "type ${std.json.encode(a.replace("\r", "\n"))}" }
+            "composeText" => if a.is_empty() { "" } else { "@compose ${std.json.encode(a)}" }
+            "saveDocument" => if spaced(request).contains(" save ") || spaced(request).contains(" export ") { "@save ${std.json.encode(a)}" } else { "" }
+            "menu" => {
+                let item = a.clone()
+                loop () {
+                    let j = item.find(">") ?? item.len()
+                    if j == item.len() { break }
+                    item = item[j+1..item.len()].trim()
+                    continue()
+                }
+                if item.is_empty() { "" } else { "@menu ${std.json.encode(item)}" }
+            }
+            "pressKeys" => {
+                let keys = chord(lower(a))
+                if a.is_empty() { "" }
+                else if !known_keys(keys, request) {
+                    if tools.len() > 1 { continue }
+                    if last { return "run\n@look ${std.json.encode(request)}" }
+                    return "revise\n$a is a guessed shortcut. Use click for a listed control, or menu."
+                }
+                else { "press $keys" }
+            }
+            "scroll" => if lower(a).contains("up") { "@scroll up" } else { "@scroll down" }
+            "openFolder" => {
+                if i + 1 < tools.len() && tools[i+1] == "renameFiles" { "" }
+                else if a.is_empty() { "" }
+                else if !last && !mentions(everything, a) { return "revise\nThe user never named the folder $a. Use the folder they said." }
+                else { "@folder ${std.json.encode(a)}" }
+            }
+            "renameFiles" => {
+                let r = rename_line(a)
+                if r.is_empty() { return "revise\nrenameFiles needs a folder and the first new name, such as Desktop/trip | trip-1." }
+                r
+            }
+            "createReminder" => if a.is_empty() { "" } else { "@remind ${std.json.encode(a)}" }
+            "systemSetting" => {
+                let line = setting_line(a)
+                if line.starts_with("@setting pane ") { "$line\n@look ${std.json.encode(request)}" } else { line }
+            }
+            "lookAndAnswer" => "@answer ${std.json.encode(request)}"
+            "lookAgain" => "@look ${std.json.encode(if a.is_empty() { request } else { a })}"
+            "ask" => {
+                if !last { return "revise\nThe request is clear enough. Plan the tools that do it, with lookAgain for a part that needs the next screen." }
+                if a.is_empty() || compact(a) == compact(request) { return "run\n@look ${std.json.encode(request)}" }
+                return "ask\n$a"
+            }
+            _ => "",
+        }
+        if !line.is_empty() { lines.push(move line) }
+    }
+    // One clause that a listed control answers is finished by that control. What
+    // it brings up is chosen afterwards, from what is really there.
+    if one_clause(request) && lines.len() > 1 && lines[0].starts_with("@name click ") { return "run\n${lines[0]}" }
+    let body = std.text.join(lines, "\n")
+    if body.is_empty() { return "revise\nThe plan does nothing." }
+    // "A new document in Notes" that starts with the new document only lacks the app.
+    if opened.is_empty() && wanted.len() == 1 && wanted[0] != facts.front {
+        for start in ["press cmd+n", "type ", "@compose ", "@search ", "@menu "] {
+            if body.starts_with(start) { return "run\nopen ${std.json.encode(wanted[0])}\n$body" }
+        }
+    }
+    if body.contains("@look ") || body.contains("@pick ") || body.contains("@answer ") { return "run\n$body" }
+    let gap = missing(request, body, wanted, facts.front)
+    if gap.is_empty() { return "run\n$body" }
+    if last { "run\n$body\n@look ${std.json.encode(gap)}" } else { "revise\nThe plan leaves out $gap." }
+}
+
+priv fn one_clause(request: str) -> bool {
+    let s = spaced(request)
+    for w in [" and ", " then ", " after ", " before ", " also "] { if s.contains(w) { return false } }
+    for c in [",", ";", ". "] { if request.contains(c) { return false } }
+    true
+}
+
+// The listed "App: Title" row that a title stands for, if only one fits best.
+priv fn open_window(title: str, windows: str) -> str {
+    let q = compact(title)
+    if q.is_empty() { return "" }
+    let found = ""
+    for row in windows.lines() {
+        let i = row.find(": ") ?? row.len()
+        let own = if i < row.len() { row[i+2..row.len()] } else { row }
+        if compact(own) == q || compact(row) == q { return row.clone() }
+        if compact(row).contains(q) { found = if found.is_empty() { row.clone() } else { "?" } }
+    }
+    if found == "?" { "" } else { found }
+}
+
+priv fn missing(request: str, body: str, wanted: Vec<str>, front: str) -> str {
+    for a in addresses(request) { if !lower(body).contains(lower(a)) { return a.clone() } }
+    for w in wanted { if w != front && !body.contains(w) { return "opening $w" } }
+    unmet(request, body)
+}
+
+priv fn sounds_installed(name: str, apps: str) -> bool {
+    for app in apps.lines() { if spelling_hint(lower(name), lower(app)) { return true } }
+    false
+}
+
+@export("slip_bind")
+pub fn bind_ffi(request: [u8], front: [u8], said: [u8], apps: [u8], windows: [u8], steps: [u8], last: bool, mut dest: [u8]) -> u64 {
+    let facts = Facts {
+        front: (std.text.from_utf8_slice(front) ?? "").clone(),
+        said: (std.text.from_utf8_slice(said) ?? "").clone(),
+        apps: (std.text.from_utf8_slice(apps) ?? "").clone(),
+        windows: (std.text.from_utf8_slice(windows) ?? "").clone(),
+    }
+    send(bind(std.text.from_utf8_slice(request) ?? "", facts, std.text.from_utf8_slice(steps) ?? "", last), mut dest)
+}
+
+// "zorva spelled Z-A-U-R-V-A" becomes "zaurva" before anything reads it.
+priv fn respell(text: str) -> str {
+    let s = lower(text)
+    if literal(s) { return text.clone() }
+    let at = boundary(s, " spelled ")
+    if at == s.len() { return text.clone() }
+    let start: u64 = 0
+    for i in 0..at { if s.byte(i) == 32 { start = i + 1 } }
+    let rest = at + 9
+    if s[rest..s.len()].starts_with("as ") { rest = rest + 3 }
+    let end = rest
+    while end < s.len() && s.byte(end) != 32 && s.byte(end) != 44 { end = end + 1 }
+    let spelling = text[rest..end].clone()
+    let tail = text[end..text.len()].clone()
+    while spelling.ends_with(".") { spelling = spelling[0..spelling.len()-1].clone(); tail = ".$tail" }
+    let dot = spelling.find(".") ?? spelling.len()
+    let letters = spelling[0..dot].clone()
+    if !letters.contains("-") { return text.clone() }
+    let word = ""
+    for letter in letters.split("-") {
+        if letter.len() != 1 || !alnum(letter.byte(0)) { return text.clone() }
+        word = "$word${lower(letter)}"
+    }
+    let suffix = spelling[dot..spelling.len()].clone()
+    let heard = s[start..at].clone()
+    let known = heard.find(".") ?? heard.len()
+    if suffix.is_empty() { suffix = heard[known..heard.len()].clone() }
+    "${text[0..start]}$word$suffix$tail"
+}
+
+@export("slip_respell")
+pub fn respell_ffi(text: [u8], mut dest: [u8]) -> u64 {
+    send(respell(std.text.from_utf8_slice(text) ?? ""), mut dest)
+}
+
+priv fn sample(request: str, steps: str) -> str {
+    bind(request, Facts { front: "Finder", said: "", apps: "Finder\nSafari\nComet\nGoogle Chrome\nPages\nNotes\nMusic\nTextEdit", windows: "Safari: Weekly sync\nNumbers: Budget 2027\nNotes: Budget" }, steps, false)
+}
+
+test "a dropped tab, a wrong app and an invented address never run" {
+    assert sample("open comet and a new tab for example.org", "openApp\tComet") == "revise\nThe plan leaves out example.org."
+    assert sample("open comet and a new tab for example.org", "openApp\tFinder\nnewTab\texample.org") == "run\nopen \"Comet\"\n@web new [\"\",\"example.org\"]"
+    assert sample("open comet and a new tab", "openApp\tcomet") == "revise\nThe plan leaves out a new tab."
+    assert sample("Search about solar panels", "newTab\tenergystar.org").starts_with("revise\nThe user never gave")
+    assert sample("Search about solar panels", "openApp\tFinder\nnewTab\tgoogle.com\nwebSearch\tsolar panels") == "run\n@web find [\"\",\"solar panels\"]"
+    assert sample("open my facebook", "newTab\thttps://www.facebook.com/profile/1") == "run\n@web new [\"\",\"facebook.com\"]"
+    assert sample("open example.org/Docs in chrome", "openApp\tChrome\nnewTab\texample.org") == "run\nopen \"Google Chrome\"\n@web new [\"\",\"example.org/Docs\"]"
+}
+
+test "extra steps the user never asked for are left out" {
+    assert sample("mute my mic in this meeting", "click\tmicrophone button\nclick\tLeave call button") == "run\n@name click \"microphone\""
+    assert sample("Write a letter in Pages", "openApp\tPages\nnewDocument\t\ncomposeText\ta letter\nsaveDocument\tletter") == "run\nopen \"Pages\"\npress cmd+n\n@compose \"a letter\""
+    assert sample("No, I said open comet the browser", "openApp\tComet\nwebSearch\tcomet") == "run\nopen \"Comet\""
+    assert sample("a new document in Pages", "openApp\tNotes\nnewDocument\t") == "run\nopen \"Pages\"\npress cmd+n"
+    assert sample("make a new note", "openApp\tMusic\nnewDocument\t") == "run\nopen \"Notes\"\npress cmd+n"
+    assert sample("open blorptastic", "openApp\tNotes") == "revise\nThe user did not name Notes."
+    assert sample("jot this down", "openApp\tNotes\npressKeys\tcmd+n") == "run\nopen \"Notes\"\npress cmd+n"
+    assert sample("play some music", "openApp\tMusic\npressKeys\tspace") == "run\nopen \"Music\"\npress space"
+    assert sample("Rename the files in Desktop/photos to trip-1 to trip-5", "openFolder\tDesktop/photos\nrenameFiles\tDesktop/photos/* to trip-1, trip-2") == "run\n@rename [\"Desktop/photos\",\"trip-1\"]"
+    assert sample("Turn on dark mode", "systemSetting\tDark Mode = on") == "run\n@setting dark on"
+    assert sample("Turn off Bluetooth", "systemSetting\tBluetooth = off") == "run\n@setting pane Bluetooth\n@look \"Turn off Bluetooth\""
+}
+
+test "an open window is found by its title" {
+    assert sample("leave the meeting", "switchTo\tWeekly sync\nlookAgain\tleave the meeting") == "run\n@window \"Safari: Weekly sync\"\n@pick \"leave the meeting\""
+    assert sample("leave the meeting", "switchTo\tWeekly sync\nclick\tShare") == "run\n@window \"Safari: Weekly sync\"\n@pick \"leave the meeting\""
+    assert sample("back to my spreadsheet", "switchTo\tNumbers: Budget 2027") == "run\n@window \"Numbers: Budget 2027\"\n@pick \"back to my spreadsheet\""
+    assert sample("back to my notes", "switchTo\tNotes") == "run\n@window \"Notes: Budget\"\n@pick \"back to my notes\""
+    assert sample("open that link", "switchTo\tWeekly sync") == "revise\nThe user means something in the app in front, not Safari: Weekly sync."
+    assert sample("leave this sync", "switchTo\tWeekly sync") == "run\n@window \"Safari: Weekly sync\"\n@pick \"leave this sync\""
+    assert sample("leave the meeting", "switchTo\tStandup") == "revise\nNo open window is called Standup."
+}
+
+test "a shortcut has to do what was asked" {
+    assert sample("Enter full screen please", "menu\tEnter Full Screen\npressKeys\tcmd+f") == "run\n@menu \"Enter Full Screen\""
+    assert sample("find the word tax", "pressKeys\tcmd+f\ntypeText\ttax") == "run\npress cmd+f\ntype \"tax\""
+}
+
+test "guessed shortcuts and skipped parts go back to the model" {
+    assert sample("turn my camera off", "pressKeys\tcmd+shift+k").starts_with("revise\ncmd+shift+k is a guessed shortcut")
+    assert sample("press command shift K", "pressKeys\tcmd+shift+k") == "run\npress cmd+shift+k"
+    assert sample("close this tab and reload the next one", "pressKeys\tcmd+w") == "revise\nThe plan leaves out reloading."
+    assert sample("open my photos folder", "openFolder\tDocuments/Work").starts_with("revise\nThe user never named")
+    assert sample("Open a new document in TextEdit", "openApp\tTextEdit") == "revise\nThe plan leaves out the new document."
+    assert sample("Open a new document in TextEdit", "newDocument\t") == "run\nopen \"TextEdit\"\npress cmd+n"
+    assert sample("open spotfy", "searchHere\tspotfy").starts_with("revise\nThe user did not ask to search")
+    assert sample("open xylophone manager", "newTab\txylophone-manager.com").starts_with("revise\nThe user never gave")
+    assert sample("open facebook", "openApp\tFacebook").starts_with("revise\nFacebook is not an installed app")
+    assert sample("open comment and a new tab", "openApp\tcomment\nnewTab\t") == "run\nopen \"comment\"\n@web new [\"\",\"\"]"
+    let facts = Facts { front: "Finder", said: "", apps: "Finder\nComet", windows: "" }
+    assert bind("open comet and a new tab for example.org", facts, "openApp\tComet", true) == "run\nopen \"Comet\"\n@look \"example.org\""
+}
+
+test "spelled words replace what was heard" {
+    assert respell("Search for zorva spelled Z-A-U-R-V-A please") == "Search for zaurva please"
+    assert respell("open noise.org spelled S-A-M-P-L-E.org.") == "open sample.org."
+    assert respell("open noise.org spelled S-A-M-P-L-E") == "open sample.org"
+    assert respell("Type noise spelled A-B") == "Type noise spelled A-B"
+    assert respell("the word is spelled wrong") == "the word is spelled wrong"
+}
+
+// Put the controls the request talks about first, so a short prompt holds them.
+priv fn ranked(request: str, rows: str, only: bool) -> str {
+    let first = Vec.new<str>()
+    let rest = Vec.new<str>()
+    for row in rows.lines() {
+        if mentions(request, row) { first.push(row.clone()) } else if !only { rest.push(row.clone()) }
+    }
+    for row in rest { first.push(row.clone()) }
+    std.text.join(first, "\n")
+}
+
+// "this", "that link" and "the author" stand for something on the screen.
+priv fn points(phrase: str) -> bool {
+    let s = spaced(phrase)
+    if s.starts_with(" the ") { return true }
+    for w in ["this", "that", "these", "those", "it", "he", "she", "they", "him", "her", "his", "their", "them", "here"] {
+        if s.contains(" $w ") { return true }
+    }
+    false
+}
+
+priv fn pointer(w: str) -> bool { w == "the" || points("x $w") }
+
+priv fn joins(w: str) -> bool { " on in at to into for from by next before after tomorrow tonight today every ".contains(" $w ") }
+
+// Put what the screen means in place of the pointing words and keep the rest:
+// "flights to this place" with Lisbon is "flights to Lisbon". A name that
+// already carries the words around it is used as it is.
+priv fn stand_in(words: str, name: str) -> str {
+    let head = Vec.new<str>()
+    let tail = Vec.new<str>()
+    let past = false
+    let after = false
+    let known = spaced(name)
+    let lost = false
+    for raw in words.split(" ") {
+        let w = spaced(raw).trim()
+        if w.is_empty() { continue }
+        if !past && pointer(w) { past = true; continue }
+        if past && !after && joins(w) { after = true }
+        if past && !after { continue }
+        if !past && head.is_empty() && " look search find google check remind me about for up the web online ".contains(" $w ") { continue }
+        if !joins(w) && w.len() > 3 && !known.contains(" $w ") { lost = true }
+        if past { tail.push(raw.clone()) } else { head.push(raw.clone()) }
+    }
+    if !lost { return name.clone() }
+    "${std.text.join(head, " ")} $name ${std.text.join(tail, " ")}".trim()
+}
+
+// "this" on its own is the document or message in front. "this number" is something in it.
+priv fn bare_pointer(words: str) -> bool {
+    let past = false
+    for w in spaced(words).split(" ") {
+        if w.is_empty() { continue }
+        if past { return joins(w) || w == "up" }
+        if w == "this" || w == "that" || w == "it" { past = true }
+    }
+    past
+}
+
+@export("slip_stand_in")
+pub fn stand_in_ffi(words: [u8], name: [u8], mut dest: [u8]) -> u64 {
+    send(stand_in(std.text.from_utf8_slice(words) ?? "", std.text.from_utf8_slice(name) ?? ""), mut dest)
+}
+
+@export("slip_bare_pointer")
+pub fn bare_pointer_ffi(words: [u8]) -> bool { bare_pointer(std.text.from_utf8_slice(words) ?? "") }
+
+test "the words around a pointer survive" {
+    assert stand_in("me about this on Friday", "Invoice 204") == "Invoice 204 on Friday"
+    assert stand_in("flights to this place", "Lisbon") == "flights to Lisbon"
+    assert stand_in("translate this to Spanish", "Lisbon") == "translate Lisbon to Spanish"
+    assert stand_in("look this up", "undefined symbol") == "undefined symbol"
+    assert stand_in("the restaurant he mentioned", "Olive Tree") == "Olive Tree"
+    assert stand_in("to read this tonight", "Free prizes") == "to read Free prizes tonight"
+    assert stand_in("about this on Friday", "invoice 204 on Friday") == "invoice 204 on Friday"
+    assert bare_pointer("me about this on Friday")
+    assert bare_pointer("look this up")
+    assert !bare_pointer("call this number")
+}
+
+@export("slip_points")
+pub fn points_ffi(phrase: [u8]) -> bool { points(std.text.from_utf8_slice(phrase) ?? "") }
+
+test "words that point at the screen" {
+    assert points("that link")
+    assert points("the author")
+    assert points("about this on Friday")
+    assert !points("solar panels")
+    assert !points("call the bank tomorrow")
+}
+
+// Every word of the control was said, so there is nothing left to choose.
+priv fn said_whole(request: str, control: str) -> bool {
+    let words = spaced(request)
+    let any = false
+    for w in spaced(control).split(" ") {
+        if w.is_empty() || filler(w) { continue }
+        let hit = false
+        for t in words.split(" ") { if !t.is_empty() && related(t, w) { hit = true } }
+        if !hit { return false }
+        any = true
+    }
+    any
+}
+
+@export("slip_said")
+pub fn said_ffi(request: [u8], control: [u8]) -> bool {
+    said_whole(std.text.from_utf8_slice(request) ?? "", std.text.from_utf8_slice(control) ?? "")
+}
+
+test "a control the user named needs no second look" {
+    assert said_whole("press the subscribe button", "Subscribe")
+    assert said_whole("leave the meeting", "Leave")
+    assert !said_whole("leave the meeting", "Leave options")
+    assert !said_whole("hang up", "Leave call")
+}
+
+@export("slip_rank")
+pub fn rank_ffi(request: [u8], rows: [u8], only: bool, mut dest: [u8]) -> u64 {
+    send(ranked(std.text.from_utf8_slice(request) ?? "", std.text.from_utf8_slice(rows) ?? "", only), mut dest)
+}
+
+test "controls the request names come first" {
+    assert ranked("mute my mic", "Leave call\nTurn off microphone\nChat", false) == "Turn off microphone\nLeave call\nChat"
+    assert ranked("mute my mic", "Leave call\nTurn off microphone\nChat", true) == "Turn off microphone"
+}

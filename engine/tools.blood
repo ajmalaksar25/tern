@@ -1,0 +1,137 @@
+namespace slip
+
+// Settings the system can change and read back directly. Everything else is
+// "pane NAME", which opens that page of System Settings.
+priv fn setting(name: str, value: str) -> str {
+    let n = spaced(name)
+    let v = spaced(value)
+    let off = v.contains(" off ") || v.contains(" false ") || v.contains(" disabled ") || v.contains(" no ") || v.contains(" unmute ")
+    let number = digits(value)
+    let level = if !number.is_empty() { number }
+        else if v.contains(" up ") || v.contains(" higher ") || v.contains(" increase ") || v.contains(" louder ") || v.contains(" brighter ") { "up" }
+        else if v.contains(" down ") || v.contains(" lower ") || v.contains(" decrease ") || v.contains(" quieter ") || v.contains(" dimmer ") { "down" }
+        else if v.contains(" max ") || v.contains(" full ") { "100" }
+        else { "" }
+    let light = n.contains(" light ") || (n.contains(" appearance ") && v.contains(" light "))
+    if light && !n.contains(" night ") { return if off { "dark on" } else { "dark off" } }
+    if n.contains(" dark ") || (n.contains(" appearance ") && v.contains(" dark ")) { return if off { "dark off" } else { "dark on" } }
+    if n.contains(" mute ") || ((n.contains(" volume ") || n.contains(" sound ")) && (v.contains(" mute ") || v.contains(" muted ") || off)) {
+        return if off && !v.contains(" sound ") && n.contains(" mute ") { "mute off" } else { "mute on" }
+    }
+    if (n.contains(" volume ") || n.contains(" sound ")) && !level.is_empty() { return "volume $level" }
+    if n.contains(" brightness ") && !level.is_empty() { return "brightness $level" }
+    "pane ${name.trim()}"
+}
+
+// "Exit Full Screen" in the menu means the window already is full screen.
+priv fn opposite(wanted: str, item: str) -> bool {
+    let a = spaced(wanted)
+    let b = spaced(item)
+    for pair in ["enter|exit", "show|hide", "start|stop", "on|off", "mute|unmute", "lock|unlock", "expand|collapse", "enable|disable", "play|pause"] {
+        let i = pair.find("|") ?? 0
+        let one = pair[0..i]
+        let two = pair[i+1..pair.len()]
+        if (a.contains(" $one ") && a.replace(" $one ", " $two ") == b) || (a.contains(" $two ") && a.replace(" $two ", " $one ") == b) { return true }
+    }
+    false
+}
+
+@export("slip_opposite")
+pub fn opposite_ffi(wanted: [u8], item: [u8]) -> bool {
+    opposite(std.text.from_utf8_slice(wanted) ?? "", std.text.from_utf8_slice(item) ?? "")
+}
+
+test "a menu that offers the reverse is already done" {
+    assert opposite("Enter Full Screen", "Exit Full Screen")
+    assert opposite("hide sidebar", "Show Sidebar")
+    assert !opposite("Enter Full Screen", "Enter Full Screen")
+    assert !opposite("Show Sidebar", "Hide Toolbar")
+}
+
+// The owner asked for a yes before Send, Delete and Pay, and nothing else.
+// No app is named here. A shortcut arrives as the menu command it stands for,
+// so "click" covers it. `field` is what the focused field says about itself,
+// and `sendable` is whether a Send button is showing.
+priv fn consequence(kind: str, target: str, field: str, typing: bool, sendable: bool) -> str {
+    if kind == "press" {
+        if !typing { return "" }
+        if target == "cmd+return" || target == "cmd+enter" { return "send" }
+        if target != "return" && target != "enter" { return "" }
+        let f = spaced(field)
+        // Return starts a new line in the body of a letter.
+        if f.contains(" body ") || f.contains(" search ") { return "" }
+        for w in ["message ", " reply ", " chat "] { if f.contains(w) { return "send" } }
+        return if sendable { "send" } else { "" }
+    }
+    let s = spaced(target)
+    // Finding or sorting something that was sent or deleted does neither.
+    if s == " send " || s.starts_with(" send ") || s.ends_with(" send ") { return "send" }
+    for p in [" delete ", " erase ", " move to trash ", " move to bin ", " empty trash ", " empty bin "] { if s.starts_with(p) { return "delete" } }
+    for p in [" pay ", " buy now ", " place order ", " place your order ", " complete purchase ", " confirm and pay ", " confirm payment ", " purchase "] { if s.starts_with(p) { return "pay" } }
+    ""
+}
+
+@export("slip_consequence")
+pub fn consequence_ffi(kind: [u8], target: [u8], field: [u8], typing: bool, sendable: bool, mut dest: [u8]) -> u64 {
+    send(consequence(std.text.from_utf8_slice(kind) ?? "", std.text.from_utf8_slice(target) ?? "", std.text.from_utf8_slice(field) ?? "", typing, sendable), mut dest)
+}
+
+// A spoken answer to that question. Anything that is not a clear yes or no
+// is a new request.
+priv fn verdict(answer: str) -> str {
+    let s = spaced(answer)
+    for p in ["please ", "okay ", "ok ", "tern "] { if s.starts_with(" $p") { s = s[p.len()..s.len()].clone() } }
+    for y in [" yes ", " yeah ", " yep ", " yes please ", " yes send it ", " send it ", " send ", " go ahead ", " do it ", " confirm ", " delete it ", " yes delete it ", " pay ", " yes pay ", " sure ", " yes go ahead ", " yes do it "] {
+        if s == y { return "yes" }
+    }
+    for n in [" no ", " nope ", " don t ", " do not ", " cancel ", " stop ", " don t send it ", " don t send ", " don t do it ", " no don t ", " not now ", " wait ", " no wait "] {
+        if s == n { return "no" }
+    }
+    ""
+}
+
+@export("slip_verdict")
+pub fn verdict_ffi(answer: [u8], mut dest: [u8]) -> u64 {
+    send(verdict(std.text.from_utf8_slice(answer) ?? ""), mut dest)
+}
+
+test "settings with a direct switch, and pages for the rest" {
+    assert setting("Dark Mode", "on") == "dark on"
+    assert setting("Light Mode", "on") == "dark off"
+    assert setting("Appearance", "Light") == "dark off"
+    assert setting("Volume", "30 percent") == "volume 30"
+    assert setting("volume", "up") == "volume up"
+    assert setting("Mute", "on") == "mute on"
+    assert setting("Mute", "off") == "mute off"
+    assert setting("Sound", "off") == "mute on"
+    assert setting("Brightness", "max") == "brightness 100"
+    assert setting("Wi-Fi", "off") == "pane Wi-Fi"
+    assert setting("Night Shift", "on") == "pane Night Shift"
+}
+
+test "only sending, deleting and paying ask first" {
+    assert consequence("click", "Send", "", false, false) == "send"
+    assert consequence("click", "Send Message", "", false, false) == "send"
+    assert consequence("click", "Sent", "", false, false) == ""
+    assert consequence("click", "Sender", "", false, false) == ""
+    assert consequence("click", "Recently Deleted", "", false, false) == ""
+    assert consequence("click", "Delete", "", false, false) == "delete"
+    assert consequence("click", "Move to Trash", "", false, false) == "delete"
+    assert consequence("click", "Pay $$12.00", "", false, false) == "pay"
+    assert consequence("click", "Payments", "", false, false) == ""
+    assert consequence("click", "Add to Cart", "", false, false) == ""
+    assert consequence("press", "return", "Message #general", true, false) == "send"
+    assert consequence("press", "return", "Say something", true, true) == "send"
+    assert consequence("press", "return", "Message #general", false, false) == ""
+    assert consequence("press", "return", "Message Body", true, true) == ""
+    assert consequence("press", "return", "Address and search bar", true, false) == ""
+    assert consequence("press", "delete", "Message", true, true) == ""
+}
+
+test "a spoken yes or no" {
+    assert verdict("Yes.") == "yes"
+    assert verdict("Okay, go ahead.") == "yes"
+    assert verdict("Don't send it.") == "no"
+    assert verdict("Yesterday I sent it") == ""
+    assert verdict("Open Safari") == ""
+}

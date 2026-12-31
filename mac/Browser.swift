@@ -49,6 +49,31 @@ enum Web {
         return url
     }
 
+    // Any app may register for links. Browsers also declare that they browse.
+    static var browsers: [URL] { NSWorkspace.shared.urlsForApplications(toOpen: sample).filter(isBrowser) }
+    static func isBrowser(_ app: URL) -> Bool {
+        (Bundle(url: app)?.infoDictionary?["NSUserActivityTypes"] as? [String])?.contains(NSUserActivityTypeBrowsingWeb) == true
+    }
+
+    // A site the model named, not the user, has to exist before Tern goes there.
+    static func exists(_ host: String) async -> Bool {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var found: UnsafeMutablePointer<addrinfo>?
+                let status = getaddrinfo(host, "443", nil, &found)
+                if let found { freeaddrinfo(found) }
+                // Offline is not the same as missing. The browser will say so.
+                done.resume(returning: status != EAI_NONAME)
+            }
+        }
+    }
+
+    static func search(_ words: String) -> URL? {
+        var parts = URLComponents(string: "https://www.google.com/search")
+        parts?.queryItems = [URLQueryItem(name: "q", value: words)]
+        return parts?.url
+    }
+
     static func browser(_ name: String, among names: [String]) throws -> String {
         let q = Array(name.utf8), rows = Array(names.joined(separator: "\n").utf8)
         let match = try Blood.read { slip_browser(q,q.count,rows,rows.count,$0,$1) }
@@ -59,6 +84,11 @@ enum Web {
     static func matches(_ actual: URL, _ expected: URL) -> Bool {
         guard let a = URLComponents(url: actual, resolvingAgainstBaseURL: false),
               let b = URLComponents(url: expected, resolvingAgainstBaseURL: false) else { return false }
+        // A search page adds its own parameters. The words are what matters.
+        if b.path == "/search", a.path == b.path, a.host?.lowercased() == b.host?.lowercased(),
+           let words = b.queryItems?.first(where: { $0.name == "q" })?.value {
+            return a.queryItems?.first(where: { $0.name == "q" })?.value?.replacingOccurrences(of: "+", with: " ") == words
+        }
         return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased()
             && a.port == b.port && a.user == b.user && a.password == b.password
             && (a.percentEncodedPath.isEmpty ? "/" : a.percentEncodedPath) == (b.percentEncodedPath.isEmpty ? "/" : b.percentEncodedPath)
@@ -114,7 +144,7 @@ struct AddressBar {
 
 extension Desktop {
     func browserTarget(_ requested: String) throws -> URL {
-        let handlers = NSWorkspace.shared.urlsForApplications(toOpen: Web.sample)
+        let handlers = Web.browsers
         if !requested.isEmpty {
             let resolved = AppNames.resolve(requested, aliases: aliases)
             let names = handlers.map { $0.deletingPathExtension().lastPathComponent }
@@ -189,7 +219,7 @@ extension Agent {
                 if manual { intent.created = false; intent.window = nil }
             }
         } else {
-            let url = Web.link(op.second)
+            let url = op.action == "find" ? Web.search(op.second) : Web.link(op.second)
             guard op.second.isEmpty || url != nil else { throw Problem("What’s the full website address?") }
             var browser = op.first
             if browser.isEmpty, op.action == "new", executor.targetApp == nil {
@@ -222,10 +252,10 @@ extension Agent {
             }
             return "Switched to \(name)"
         }
-        let description = "\(name) · \(op.action == "new" ? "New tab" : op.action == "visit" ? "Open" : "Existing tab") \(intent.url?.absoluteString ?? "")"
+        let description = "\(name) · \(op.action == "find" ? "Search" : op.action == "new" ? "New tab" : op.action == "visit" ? "Open" : "Existing tab") \(intent.url?.absoluteString ?? "")"
         if desk.mode == .dryRun { return "Would use \(description)" }
         let new = op.action == "new"
-        if op.action == "visit", let url = intent.url {
+        if ["visit", "find"].contains(op.action), let url = intent.url {
             executor.openedApp = target
             _ = try await desk.perform(.open(target: url.absoluteString))
             checkpoint(submitted: true)
@@ -301,7 +331,7 @@ extension Agent {
             guard page.window != nil else { throw Problem("No visible browser window.") }
             return description
         }
-        if op.action != "visit" && !intent.submitted && page.document != url.absoluteString {
+        if !["visit", "find"].contains(op.action) && !intent.submitted && page.document != url.absoluteString {
             let bar = AddressBar(targeted: targeted, read: { page.address?.value }, send: { _ = try await self.desk.perform($0) })
             try await bar.visit(url)
             checkpoint(submitted: true)

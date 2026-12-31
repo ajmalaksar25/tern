@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 (cd engine && ../.deps/blood check && ../.deps/blood test && ../.deps/blood lint)
+python3 tests/neutral.py
 codesign --verify --strict build/Tern.app
 slip=build/tern
 "$slip" doctor

@@ -95,26 +95,30 @@ extension MenuController {
                 print("Transcript:", text, menu.lastOutput)
                 return menu.lastOutput
             }
-            for task in ["Highlight the first few results and tell me what they mean",
-                         "Can you open the calendar and explain the day", "Open a new document in Pages",
-                         "Can you select the second invoice result?"] {
-                let pick = try await IntentModel().application(goal: task, context: "", missing: nil)
-                precondition(pick == nil, "Mistook \(task) for a launch")
+            // A request with several parts used to end at the first launch.
+            for (task, parts) in [("Open safari and a new tab for example.org", ["Would open Safari", "New tab https://example.org"]),
+                                  ("Open a new document in TextEdit", ["Would open TextEdit", "press cmd+n"]),
+                                  ("Can you open the calendar and explain the day", ["Would open Calendar", "Would "])] {
+                let trace = await replay(task)
+                precondition(parts.allSatisfy { trace.localizedCaseInsensitiveContains($0) }, "Dropped part of \(task): \(trace)")
+                menu.stop()
             }
-            print("Screen and compound goals stayed with the action planner")
+            print("Every part of a compound request reached the plan")
             let spelled = await replay("Open Safari, go to a new tab and open noise.org spelled S-A-M-P-L-E.org.")
             precondition(spelled.contains("Mac model · plan") && spelled.contains("Safari · New tab https://sample.org") && !spelled.contains("https://noise.org"), spelled)
             menu.stop()
-            let missing = await replay("Open AbsentFixture")
-            precondition(missing.contains("Which installed app"))
+            // A fixed name could be on screen, for instance in an editor showing this file.
+            let absent = "Q" + String((0..<9).map { _ in "bdfgklmprtvz".randomElement()! })
+            let missing = await replay("Open \(absent)")
+            precondition(missing.contains("Which installed app"), missing)
             menu.stop()
             if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.perplexity.comet") != nil {
                 let fresh = await replay("No, I said open comet the browser.")
-                precondition(fresh.contains("Mac model · interpreting request") && fresh.contains("Would open Comet"))
+                precondition(fresh.contains("Mac model · plan · ") && fresh.contains("Would open Comet"), fresh)
                 menu.stop()
                 for phrase in ["Open comment.", "Open comment.", "No, I said open comet the browser."] {
                     let trace = await replay(phrase)
-                    precondition(trace.contains("Mac model · ") && trace.contains("Resolved app · Comet") && trace.contains("Would open Comet"))
+                    precondition(trace.contains("Mac model · ") && trace.contains("Would open Comet"), trace)
                 }
                 let next = await replay("Open a new tab")
                 precondition(next.contains("Comet · New tab"))

@@ -13,6 +13,9 @@ struct Problem: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// The user said no to a send, delete or payment. Nothing went wrong.
+struct Declined: Error {}
+
 struct ControlReference {
     let ref: AXNode
     let snapshot: ElementSnapshot
@@ -235,11 +238,31 @@ final class Desktop {
     var screen = Screen()
     var lastRead = ""
     var onAction: ((String, CGPoint?) -> Void)?
+    var watcher: Watcher?
+    var answered = false
+    // How long a named control may take to appear.
+    var patience = Duration.zero
+    // Asks before a send, delete or payment: what it is, the control and the app.
+    var confirm: ((String, String, String) async -> Bool)?
+    private var exposed = Set<pid_t>()
+    var shortcuts: (pid: pid_t, names: [String: String])?
+
+    deinit { watcher?.stop() }
 
     init(_ mode: InputMode, _ target: String?) {
         self.mode = mode
         let poster = mode == .drive || mode == .background ? InterruptiblePoster(CGEventPoster()) : nil
         executor = Executor(mode: mode, targetApp: target, poster: poster)
+        // Speech splits names. "quick time" and "text edit" are one app each.
+        let exact = executor.resolveOpen
+        executor.resolveOpen = { name in
+            if let target = exact(name) { return target }
+            let known = (Executor.installedApplications() + Web.browsers).map { $0.deletingPathExtension().lastPathComponent }
+            guard name.contains(" "), let close = try? Blood.installed(name, known), !close.isEmpty else { return nil }
+            return exact(close)
+        }
+        let opensLinks = executor.isBrowser
+        executor.isBrowser = { opensLinks($0, $1) && Web.isBrowser($0) }
         executor.targetBrowser = { [weak executor] in
             guard let executor, let target = executor.targetApp else { return nil }
             let app: URL?
@@ -257,6 +280,14 @@ final class Desktop {
 
     func observe() -> String {
         screen = Screen(executor, map)
+        if let pid = screen.pid, exposed.insert(pid).inserted, Executor.exposePage(of: pid) {
+            // Asked just now. Wait for the page to join the window's own controls.
+            let bare = screen.entries.count, deadline = ContinuousClock.now + .milliseconds(800)
+            while screen.entries.count <= bare && ContinuousClock.now < deadline {
+                usleep(60_000)
+                screen = Screen(executor, map)
+            }
+        }
         return screen.text + screen.annotations + lastRead
     }
 
@@ -295,6 +326,12 @@ final class Desktop {
         let op = String(chunks[1])
         _ = observe()
         var id = try Blood.match(label, screen.labels)
+        let deadline = ContinuousClock.now + patience
+        while id.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(80))
+            _ = observe()
+            id = try Blood.match(label, screen.labels)
+        }
         if id == "?" && (op == "click" || op == "focus") {
             let role = op == "click" ? "Button" : "TextField"
             let candidate = try Blood.match(label + " " + role, screen.labels)
@@ -395,27 +432,27 @@ final class Desktop {
             if cmd.isMutating, !AXPermission.trusted, cmd.verb != "open" { throw Problem(Self.permissionMessage) }
         }
         try Task.checkCancellation()
+        answered = false
+        let question = try await approve(cmd, entry)
         if let e = entry {
-            return try check(executor.executeElement(cmd, node: e.ref, expected: e.snapshot, mapping: map))
+            return try await observing(e.ref) {
+                try check(executor.executeElement(cmd, node: e.ref, expected: e.snapshot, mapping: map))
+            } + question
         }
-        var result = executor.execute(cmd, mapping: map)
-        guard case .open(let target) = cmd else { return try check(result) }
+        guard case .open(let target) = cmd else {
+            guard ["click", "double", "drag", "scroll", "type", "press"].contains(cmd.verb) else { return try check(executor.execute(cmd, mapping: map)) }
+            let result = try await observing { executor.execute(cmd, mapping: map) }
+            if result.observed["confirm"] == Executor.unconfirmed { answered = false }
+            return try check(result) + question
+        }
+        let result = executor.execute(cmd, mapping: map)
 
-        // Retry only a missing app. A timed-out launch may still complete.
-        // Go through the executor again so preview and target checks still apply.
-        var destination = target
+        // A timed-out launch may still complete, so only a missing app is looked up again.
         if !result.ok && result.error == "open_not_found" {
-            switch target.lowercased() {
-            case "telegram", "telegram app", "telegram desktop":
-                try Task.checkCancellation()
-                destination = "Telegram Web"
-                result = executor.execute(.open(target: "https://web.telegram.org/"), mapping: map)
-            default:
-                throw Problem("Couldn’t find “\(target)”. Check the name or add an app correction in Settings.", lookup: .application(target))
-            }
+            throw Problem("Couldn’t find “\(target)”. Check the name or add an app correction in Settings.", lookup: .application(target))
         }
         _ = try check(result)
-        if mode == .dryRun { return "Would open \(destination)" }
+        if mode == .dryRun { return "Would open \(target)" }
         if mode == .drive, result.observed["open"] == "app", let bundle = executor.openedApp {
             // The launch callback can arrive before the app appears in the
             // workspace. Check the actual bundle before any following keys.
@@ -425,7 +462,7 @@ final class Desktop {
             while Apps.frontmost?.bundleURL?.resolvingSymlinksInPath().standardizedFileURL != expected {
                 try Task.checkCancellation()
                 guard ContinuousClock.now < deadline else {
-                    throw Problem("Couldn’t verify \(destination) in front. No keys sent.")
+                    throw Problem("Couldn’t verify \(target) in front. No keys sent.")
                 }
                 if !activated, let app = NSWorkspace.shared.runningApplications.first(where: {
                     $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == expected
@@ -441,7 +478,53 @@ final class Desktop {
                 try await Task.sleep(for: .milliseconds(40))
             }
         }
-        return "Opened \(destination)"
+        try await ready()
+        return "Opened \(target)"
+    }
+
+    // Send, Delete and Pay wait for a yes. Everything else just runs.
+    private func approve(_ cmd: Command, _ entry: ElementEntry<AXNode>?) async throws -> String {
+        switch cmd {
+        case .press(let keys): return try await approve("press", keys.joined(separator: "+"))
+        case .type(let text), .typeElement(_, let text): return text.hasSuffix("\n") ? try await approve("press", "return") : ""
+        case .pressElement: return try await approve("click", entry?.info.title ?? entry?.info.label ?? "")
+        case .click(let x, let y, _, _):
+            guard mode != .dryRun, let pid = executor.elementApp() else { return "" }
+            let point = map.toGlobal(Double(x), Double(y))
+            let hit = AXNode.application(pid: pid).element(at: CGPoint(x: point.x, y: point.y))
+            return try await approve("click", [hit?.title, hit?.label, hit?.parent?.title].compactMap { $0 }.first { !$0.isEmpty } ?? "")
+        default: return ""
+        }
+    }
+
+    @discardableResult func approve(_ kind: String, _ target: String) async throws -> String {
+        guard mode != .guide else { return "" }
+        let pid = executor.elementApp(), app = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? ""
+        var what = "", control = kind == "click" ? target : ""
+        if kind == "click" { what = try Blood.consequence(kind, target) }
+        else if target.contains("+") || target == "return" || target == "enter" {
+            let field = pid.flatMap { AXNode.application(pid: $0).focused }.flatMap { AXNode.textRoles.contains($0.role) ? $0 : nil }
+            let typing = field?.value?.isEmpty == false
+            // The app's own menu says what a shortcut does.
+            if let command = command(for: target.components(separatedBy: "+")), !(typing && command.isEmpty) {
+                what = try Blood.consequence("click", command)
+                control = command
+            }
+            if what.isEmpty, typing, let field {
+                if screen.pid != pid || screen.entries.isEmpty { _ = observe() }
+                let sendable = try screen.entries.values.contains { try $0.actionable && Blood.consequence("click", $0.name ?? "") == "send" }
+                let about = [field.title, field.label, field.string("AXPlaceholderValue") ?? ""].joined(separator: " ")
+                what = try Blood.consequence(kind, target, field: about, typing: true, sendable: sendable)
+                control = ""
+            }
+        }
+        guard !what.isEmpty else { return "" }
+        if mode == .dryRun { return " · asks before it will \(what)" }
+        guard let confirm else { throw Problem("Tern needs a yes before it can \(what). Run this from the app, or add --yes.") }
+        guard await confirm(what, control, app) else { throw Declined() }
+        try Task.checkCancellation()
+        guard executor.elementApp() == pid else { throw Problem("\(app) is no longer in front. Nothing was \(what == "pay" ? "paid" : what == "send" ? "sent" : "deleted").") }
+        return ""
     }
 
     func check(_ result: ExecOutcome) throws -> String {

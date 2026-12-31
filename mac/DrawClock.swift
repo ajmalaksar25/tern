@@ -13,3 +13,14 @@ extension Executor {
         return ApplicationNames.candidates(in: directories)
     }
 }
+
+// Chromium and Electron apps build their page tree only when asked. Returns
+// true when this call asked, so the first read can wait for it.
+extension Executor {
+    public static func exposePage(of pid: pid_t) -> Bool {
+        let app = AXNode.application(pid: pid)
+        guard app.attr("AXManualAccessibility") as? Bool != true else { return false }
+        SecureFieldMask.enableManualAccessibility(pid: pid)
+        return app.attr("AXManualAccessibility") as? Bool == true
+    }
+}

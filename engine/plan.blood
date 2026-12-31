@@ -133,16 +133,7 @@ priv fn app_name(target: str) -> str {
             break
         }
     }
-    if quoted(name) { return unquote(name) }
-    match lower(name) {
-        "text edit" => "TextEdit",
-        "quick time" => "QuickTime Player",
-        "whats app" => "WhatsApp",
-        "what's app" => "WhatsApp",
-        "what’s app" => "WhatsApp",
-        "tele gram" => "Telegram",
-        _ => name,
-    }
+    if quoted(name) { unquote(name) } else { name }
 }
 
 priv fn ordinal(s: str) -> str {
@@ -426,8 +417,8 @@ test "session controls preserve workflow names and literal text" {
 test "spoken launch requests and literal names" {
     assert plan("Hello, can you please open my Calculator?",0,0) == "open \"Calculator\""
     assert plan("Open the Notes app, please.",0,0) == "open \"Notes app\""
-    assert plan("Open the What's App.",0,0) == "open \"WhatsApp\""
-    assert plan("Open Tele Gram and then please press Command N.",0,0) == "open \"Telegram\"\npress cmd+n"
+    assert plan("Open the What's App.",0,0) == "open \"What's App\""
+    assert plan("Open Tele Gram and then please press Command N.",0,0) == "open \"Tele Gram\"\npress cmd+n"
     assert plan("Open \"The Unarchiver\"",0,0) == "open \"The Unarchiver\""
     assert plan("Open the Calculator then please type Open my Whats App",0,0) == "open \"Calculator\"\ntype \"Open my Whats App\""
     assert plan("Open the Calendar and explain the day",0,0) == ""

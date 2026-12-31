@@ -232,8 +232,10 @@ import FreefallClient
         preview.desk.aliases = ["paper plane": "Telegram"]
         preview.desk.executor.resolveOpen = { _ in nil }
         preview.desk.executor.performOpen = { _, _ in fatalError("Preview launched an app") }
-        let result = try await preview.run("Could you open the paper plane?")
-        precondition(result == "Would open Telegram Web")
+        do {
+            _ = try await preview.run("Could you open the paper plane?")
+            fatalError("Opened an app that isn’t installed")
+        } catch let error as Problem { precondition(error.message.contains("Telegram")) }
         let raw = try preview.desk.parse("open paper plane", correctNames: false)
         guard case .open("paper plane") = raw else { fatalError("Changed a raw target") }
         let typed = try preview.desk.parse(Blood.plan("Type Open paper plane."))
@@ -255,13 +257,15 @@ import FreefallClient
         precondition(launched == [native, native])
         agent.desk.executor.resolveOpen = { _ in nil }
         agent.desk.executor.performOpen = { target, _ in launched.append(target); return nil }
-        _ = try await agent.run("Open the paper plane then stop")
-        guard launched.count == 3, case .link(let url, _) = launched.last else { fatalError("Expected one link") }
-        precondition(url.absoluteString == "https://web.telegram.org/")
+        // A missing app has no website built in. The planner finds one, or asks.
+        do {
+            _ = try await agent.run("Open the paper plane then stop")
+            fatalError("Assumed a website")
+        } catch let error as Problem { precondition(error.message.contains("Telegram")) }
         do {
             _ = try await agent.run("Open UnknownApp")
             fatalError("Assumed an unknown destination")
         } catch let error as Problem { precondition(error.message.contains("UnknownApp")) }
-        precondition(launched.count == 3)
+        precondition(launched.count == 2)
     }
 }

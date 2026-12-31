@@ -2,6 +2,35 @@
 
 Start with the [Skydive and HeyClicky task benchmark](BENCHMARK.md). Run `python3 tests/parity.py` after building. The checks below isolate individual components and costs.
 
+## Tern 0.5.0
+
+31 December 2026, M4 Pro, macOS 27.3.
+
+| Measurement | Result |
+| --- | ---: |
+| App on disk, including models | 61 MiB |
+| Compressed app | 51.8 MiB |
+| Idle physical footprint, floating controls visible | 31 MiB |
+| Idle CPU | 0% |
+
+**Planning from the screen.** `bash tests/scenes.sh <set>` gives the planner made-up and real app screens and checks the plan. Nothing is clicked. Median time is about 1.4 s.
+
+| Set | Correct | |
+| --- | ---: | --- |
+| dev | 23/27 | Used for tuning |
+| held | 19/24 | Measured often, never tuned for |
+| seen | 13/15 | “This”, “that link” |
+| unseen | 10/11 | |
+| fresh | 22/26 | **18/26 on its first run**, before its failures were fixed. The first run is the fairer number |
+
+**Real actions.** `WITH_MODEL=1 bash tests/actions.sh` clicks through a made-up app: asks before sending and deleting, does nothing after a no, chooses menu commands, answers the dialog behind “leave the meeting”, switches windows, finds a control that hides until the pointer moves, and reports a frozen app instead of waiting.
+
+**Everyday tasks.** `python3 tests/everyday.py` uses the real apps and reads the result back without Tern. It needs an idle Mac. See the [benchmark](BENCHMARK.md) for results.
+
+**Live voice.** `bash tests/duplex.sh`, synthetic audio only: end of speech to a finished turn takes 0.27 s at the median and 1.60 s at the 90th percentile. A lone “Stop” was caught 3 times in 5. Tern obeyed its own voice once in 15 trials.
+
+Not checked: a real microphone or room echo, a real meeting, saving a reminder, brightness, and answering a confirmation by voice.
+
 ## Tern 0.4.5
 
 `WITH_MODEL=1 bash tests/controller.sh` checks a conversational follow-up after opening a browser, personal name corrections and an explicitly spelled address in Preview. `bash tests/interruption.sh` checks cancellation and target changes. `bash tests/verify-outcomes.sh` checks the compiled Blood matcher.

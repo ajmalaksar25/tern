@@ -20,7 +20,7 @@ Click the bird for Home, the waveform for Live, the keyboard to type, or the pow
 - In Tern, **⌘1**, **⌘2** and **⌘3** open Home, History and Workflows. **⌘F** searches History. **⌘,** opens Settings.
 - Click **Stop** or press **Esc** to interrupt. Physical input can also interrupt a task. If pointer drift stops commands, choose **Settings → Takeover → Assistive**. Events already sent cannot be recalled.
 
-Live mode can interpret nearby speech as a command. Use **Preview actions** to inspect the plan first. A planner preview shows only the next step.
+Live mode keeps listening while Tern speaks, so you can talk over it. It can interpret nearby speech as a command. Use **Preview actions** to inspect the plan first. A planner preview shows only the next step.
 
 | Mode | Example | Effect |
 | --- | --- | --- |
@@ -30,6 +30,24 @@ Live mode can interpret nearby speech as a command. Use **Preview actions** to i
 | Guide | Circle Archive | Mark the matching control |
 
 Choose **Show last result** for details. Use **Again** to repeat the last successful request.
+
+## What to ask for
+
+Say what you want, not where to click. Tern reads the names of the controls, windows and text on screen and works out the steps on this Mac.
+
+- **The app in front** — “Leave the meeting”, “mute me”, “turn my camera off”, “make this picture look better”. Names don’t have to match. If a click opens a question, such as leave or end for all, Tern answers it from your request. If nothing fits, it moves the pointer over the window to bring up hidden controls.
+- **Another window** — “Go back to the budget spreadsheet”, “hang up the call” while you are in another app.
+- **What you can see** — “Open that link”, “remind me about this on Tuesday”, “search for flights to there”.
+- **Writing** — “Write a short letter to Alex in Pages”, “save it as fish.html in the trips folder on the Desktop, then open it in Safari”. Tern won’t replace an existing file.
+- **Files** — “Open plan.pdf in Preview”, “rename the photos in Desktop/trip to trip-1 to trip-5”. Say “undo” to put the names back.
+- **Mac settings and menus** — “Turn on Dark Mode”, “volume to 40”, “enter full screen”.
+- **Reminders** — “Remind me to call the bank tomorrow at 9”. macOS asks for access the first time.
+
+## Before it sends, deletes or pays
+
+Tern shows what it is about to do and waits. Press **⌃⌥ Return** or say “yes” to go ahead, **Esc** or “no” to stop. Nothing else asks. In the terminal, add `--yes` after `drive` to approve in advance.
+
+If an app stops answering, Tern says so. Usually macOS is waiting for your reply to a question about that app.
 
 ## Follow-ups
 
@@ -52,7 +70,7 @@ New entries show how a command started and what interrupted it. Detailed errors 
 
 For repeat errors, use **Settings → App name corrections**. Enter just the name Tern heard and the intended app. Save to add or replace a correction. Corrections stay on this Mac and apply to app launches. Dictation and raw command lines stay literal.
 
-Tern tries the installed Telegram app first. If it cannot find it, “Open Telegram” opens [Telegram Web](https://web.telegram.org/) in a browser. The web version needs internet access and may require sign-in. Preview shows the destination without opening it.
+Tern looks for an installed app first. If there is none, “open” and a name can open the website of that name in your browser. Tern checks only that the site exists, so a misheard name can lead to the wrong site. Preview shows the destination without opening it.
 
 ## Workflows
 
@@ -101,6 +119,6 @@ The first build downloads pinned sources, Blood and verified model files. The in
 
 **Direct commands only** skips Apple Intelligence. In **Automatic**, the Mac model plans most requests when available. Blood matches tools to your words and checks step order before execution. Stop, single shortcuts and literal dictation stay immediate. Without the model, direct commands still work. **Show last result** shows the model’s choices. A failed lookup can be retried without repeating completed actions. Visual questions need macOS 27 and a compatible model. Custom controls and background windows vary by app.
 
-[Skydive](https://openai.com/index/meet-skydive/) inspired the interaction. Tern handles discrete turns and keeps short session context. It lacks continuous video reasoning, full-duplex conversation and Freefall’s Python confirmation layer. A model can misread screen text or report success early. Check important results.
+[Skydive](https://openai.com/index/meet-skydive/) inspired the interaction. Tern handles one request at a time and keeps short session context. It has no continuous video reasoning. The on-device model is small and sometimes picks the wrong control, mostly when an app uses unusual names. A model can misread screen text or report success early. Check important results.
 
 [Voice study](STUDY.md) · [Tests and measurements](VERIFICATION.md) · [Home](../README.md)

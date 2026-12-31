@@ -2,7 +2,7 @@
 They use the screen, so each one waits until nobody has touched the Mac for a while.
     python3 tests/everyday.py [task ...]    default: every task below
 Pages, TextEdit and Safari must be closed first: their windows are closed again afterwards."""
-import html.parser, pathlib, re, subprocess, sys, tempfile, time
+import html.parser, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DESK = pathlib.Path.home() / "Desktop/osd-compare"
@@ -70,6 +70,16 @@ def web():
     yield "Fish facts" in page.heading and page.items >= 3 and shown, f"heading {page.heading!r}, {page.items} items, Safari shows {seen!r}\n{text[:600]}"
     for app in ("Safari", "TextEdit"): close(app)
 
+def names():
+    photos = DESK / "photos"
+    shutil.rmtree(photos, ignore_errors=True)
+    photos.mkdir(parents=True)
+    before = ["IMG_1.heic", "IMG_2.jpg", "IMG_3.png", "IMG_10.jpg", "IMG_11.jpeg"]
+    for name in before: (photos / name).write_text(name)
+    yield "Rename the five photos in Desktop/osd-compare/photos to trip-1 through trip-5."
+    after = {f.name: f.read_text() for f in photos.iterdir() if not f.name.startswith(".")}
+    yield after == {f"trip-{i + 1}{pathlib.Path(n).suffix}": n for i, n in enumerate(before)}, after
+
 def letter():
     yield "Create a new Pages document and write a short letter to Alex inviting them to Friday's demo at 3 PM."
     kept = sh("pbpaste")
@@ -93,7 +103,7 @@ def game():
         yield bool(count) and int(count[1]) >= 20, title()
         chrome.terminate(); chrome.wait(10)
 
-TASKS = dict(dark=dark, web=web, letter=letter, game=game)
+TASKS = dict(dark=dark, names=names, web=web, letter=letter, game=game)
 
 def main():
     names = [n for n in sys.argv[1:] if n != "-v"] or list(TASKS)
@@ -101,6 +111,7 @@ def main():
     if busy: sys.exit(f"Close {', '.join(busy)} first. This test closes their windows.")
     front = script('tell application "System Events" to get name of first process whose frontmost is true')
     passed = 0
+    if DESK.exists(): sys.exit(f"{DESK} already exists. Move it first.")
     for name in names:
         if name == names[0] and idle() < 60: sys.exit("Someone is using this Mac.")
         task = TASKS[name]()
@@ -119,6 +130,7 @@ def main():
         print(f"{'pass' if ok else 'FAIL'} {name} {took:.1f}s", flush=True)
         if not ok or "-v" in sys.argv: print("   read back:", seen, "\n   ", log.strip().replace("\n", "\n    "), flush=True)
         next(task, None)
+    shutil.rmtree(DESK, ignore_errors=True)
     if front: script(f'tell application "System Events" to set frontmost of process "{front}" to true')
     print(f"{passed}/{len(names)} passed")
     sys.exit(passed != len(names))

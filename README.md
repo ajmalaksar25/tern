@@ -40,6 +40,8 @@ Click the bird to open Tern. Choose **Preview actions** for a first try. The def
   <img src="docs/images/Workflows.png" width="48%" alt="A saved workflow that opens Calculator and creates a window">
 </p>
 
+Tern reads the window in front of you, so “leave the meeting”, “open that link” or “mute me” work by meaning, in any app. It asks before it sends, deletes or pays for anything.
+
 **Telegram TinyASR** transcribes speech. **Apple Intelligence** plans most requests in Automatic. **Blood** binds and checks the steps. **Swift** runs the Mac UI and Freefall actions. Direct commands work without a model.
 
 [Guide and permissions](docs/GUIDE.md) · [Skydive and Clicky benchmark](docs/BENCHMARK.md) · [Build without Cargo](docs/GUIDE.md#tinyasr) · [Voice study](docs/STUDY.md) · [Design system](docs/DESIGN.md) · [Brand assets](docs/brand/) · [Measurements](docs/VERIFICATION.md)

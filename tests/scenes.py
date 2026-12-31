@@ -68,6 +68,28 @@ scenes += [
 ]
 # Nothing here is a link, so there is nothing to open. A question beats a guess.
 scenes += [scene("seen", "Safari", "Tide tables", ["Share", "Reader"], [("open that link", "plan:none")], windows=["Mail: Inbox", "Notes: Shopping"], text=["Tide tables", "High water 06:12", "Low water 12:30"])]
+# Written after the rules above were finished and first run on 31 December 2026. Do not tune against it.
+scenes += [
+  scene("fresh", "Discord", "Lounge", ["Mute", "Deafen", "User Settings", "Turn On Camera", "Share Your Screen", "Start an Activity", "Disconnect", "Create Invite", "Threads", "Pinned Messages", "Member List"],
+    [("leave the call", "Disconnect"), ("I don't want to hear them", "Deafen"), ("let them see me", "Turn On Camera"), ("who else is here", "Member List")]),
+  scene("fresh", "FaceTime", "Nadia", ["Mute", "Video", "Share Content", "Effects", "End", "Sidebar"],
+    [("close the meeting", "End"), ("stop my microphone", "Mute")]),
+  scene("fresh", "Campfire", "Circle 9", ["Shush", "Dim my picture", "Pass the torch", "Put out the fire", "Walk away", "Marshmallows"],
+    [("leave the meeting", "Walk away"), ("mute myself", "Shush"), ("end it for everybody", "Put out the fire")]),
+  scene("fresh", "Safari", "Whereby", ["Cam", "Mic", "Share", "Record", "Chat", "People", "Leave"],
+    [("get me out of here", "Leave"), ("mute me", "Mic")], noise=["Show sidebar", "Go back", "Reload", "Downloads", "New tab"]),
+  scene("fresh", "Numbers", "Budget", ["View", "Zoom", "Add Category", "Insert", "Table", "Chart", "Share", "Format", "Organize"],
+    [("hang up the call", "window:Zoom Meeting"), ("go to my shopping list", "window:Groceries")],
+    windows=["zoom.us: Zoom Meeting", "Notes: Groceries", "Finder: Documents"]),
+  scene("fresh", "Photos", "Library", ["Import", "Rotate", "Favorite", "Auto Enhance", "Share", "Info", "Edit", "Slideshow"],
+    [("this one is sideways", "Rotate"), ("make this picture look better", "Auto Enhance"), ("play them all one after another", "Slideshow")]),
+  scene("fresh", "Ledger", "March", ["New entry", "Reconcile", "Export", "Close month", "Undo close"],
+    [("I'm finished with March, lock it", "Close month"), ("add an expense", "New entry")]),
+  scene("fresh", "Mail", "Dentist", MAIL, [("remind me about this next Tuesday", "plan:@remind&tuesday&dentist|@remind&tuesday&appointment"), ("open their booking page", "plan:@web new&book.brightsmile.example")],
+    text=["From: Bright Smile", "Subject: Dentist appointment", "Your check-up is due.", "Pick a time at book.brightsmile.example"]),
+  scene("fresh", "Safari", "Mount Etna", ["Share", "Reader"], [("how tall is it", "plan:@answer|@web find&etna"), ("look up flights to there", "plan:@web find&flights"), ("open spotify", "plan:open&spotify|@web new&spotify.com"), ("make it louder", "plan:@setting volume")],
+    text=["Mount Etna", "An active volcano on Sicily, 3,403 metres high.", "Nearest airport: Catania"]),
+]
 # After a click, the app may ask which of these was meant.
 follow = [
   dict(set="dev", goal="leave the meeting", did="Leave", options=["Leave meeting", "End meeting for all", "Cancel"], want="Leave meeting"),
@@ -77,5 +99,9 @@ follow = [
   dict(set="held", goal="hang up", did="Leave", options=["Assign and leave", "Just go", "Stay"], want="Just go"),
   dict(set="held", goal="who is in this call", did="Participants", options=["Invite", "Mute all", "Close"], want="nothing"),
   dict(set="held", goal="close this document", did="Close", options=["Save", "Don't Save", "Cancel"], want="nothing"),
+]
+follow += [
+  dict(set="fresh", goal="leave the call", did="Disconnect", options=["Leave quietly", "Close the room", "Go back"], want="Leave quietly"),
+  dict(set="fresh", goal="share my screen", did="Share", options=["Entire screen", "A window", "A tab", "Cancel"], want="Entire screen"),
 ]
 json.dump(dict(scenes=scenes, follow=follow), sys.stdout, ensure_ascii=False)

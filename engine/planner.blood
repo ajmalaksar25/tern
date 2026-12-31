@@ -272,13 +272,19 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
     let searches = false
     let moved = false
     let clicks: u64 = 0
+    let guesses: u64 = 0
     for i in 0..tools.len() {
         if tools[i] == "webSearch" { searches = true }
+        if tools[i] == "click" { guesses = guesses + 1 }
         if tools[i] == "click" && mentions(everything, arguments[i]) { clicks = clicks + 1 }
     }
+    // More clicks than the request has parts, none of them named: that is the
+    // list of controls read back, not a plan.
+    if clicks == 0 && guesses > parts(request) { return "run\n@look ${std.json.encode(request)}" }
     for i in 0..tools.len() {
-        let tool = tools[i].clone()
         let a = arguments[i].clone()
+        // "System Settings, Mute = on" is a setting that landed in the wrong tool.
+        let tool = if tools[i] == "menu" && a.contains("=") { "systemSetting" } else { tools[i].clone() }
         // The controls the model saw belong to the window it is leaving.
         if moved && (tool == "click" || tool == "lookAgain" || tool == "menu") { continue }
         if tool == "openApp" || (tool == "newDocument" && !a.is_empty() && opened.is_empty()) {
@@ -399,6 +405,8 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
             "createReminder" => if a.is_empty() { "" } else { "@remind ${std.json.encode(a)}" }
             "systemSetting" => {
                 let line = setting_line(a)
+                // "Mute me" is about a microphone in front of the user, not the speakers.
+                if line.starts_with("@setting mute ") && about_me(request) { return "run\n@look ${std.json.encode(request)}" }
                 if line.starts_with("@setting pane ") { "$line\n@look ${std.json.encode(request)}" } else { line }
             }
             "lookAndAnswer" => "@answer ${std.json.encode(request)}"
@@ -427,6 +435,19 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
     let gap = missing(request, body, wanted, facts.front)
     if gap.is_empty() { return "run\n$body" }
     if last { "run\n$body\n@look ${std.json.encode(gap)}" } else { "revise\nThe plan leaves out $gap." }
+}
+
+priv fn parts(request: str) -> u64 {
+    let n: u64 = 1
+    for w in spaced(request).split(" ") { if w == "and" || w == "then" { n = n + 1 } }
+    for c in request.split(",") { if !c.trim().is_empty() { n = n + 1 } }
+    n - 1
+}
+
+priv fn about_me(request: str) -> bool {
+    let s = spaced(request)
+    for w in [" me ", " myself ", " mic ", " microphone "] { if s.contains(w) { return true } }
+    false
 }
 
 priv fn one_clause(request: str) -> bool {
@@ -533,6 +554,13 @@ test "extra steps the user never asked for are left out" {
     assert sample("Rename the files in Desktop/photos to trip-1 to trip-5", "openFolder\tDesktop/photos\nrenameFiles\tDesktop/photos/* to trip-1, trip-2") == "run\n@rename [\"Desktop/photos\",\"trip-1\"]"
     assert sample("Turn on dark mode", "systemSetting\tDark Mode = on") == "run\n@setting dark on"
     assert sample("Turn off Bluetooth", "systemSetting\tBluetooth = off") == "run\n@setting pane Bluetooth\n@look \"Turn off Bluetooth\""
+}
+
+test "a list of every control is not a plan" {
+    assert sample("play them all one after another", "click\tImport\nclick\tRotate\nclick\tSlideshow") == "run\n@look \"play them all one after another\""
+    assert sample("rotate it and share it", "click\tRotate\nclick\tShare") == "run\n@name click \"Rotate\"\n@name click \"Share\""
+    assert sample("mute myself", "systemSetting\tMute = on") == "run\n@look \"mute myself\""
+    assert sample("mute the sound", "systemSetting\tMute = on") == "run\n@setting mute on"
 }
 
 test "an open window is found by its title" {

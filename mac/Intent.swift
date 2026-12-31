@@ -21,6 +21,20 @@ struct IntentModel {
     // A choice that follows a few words about what is wanted, which is what lets
     // a small model connect "hang up" with "Leave call".
     var match: (String, String, [String]) async throws -> String = { rules, prompt, choices in
+        do { return try await Self.guided(rules, prompt, choices) }
+        catch is CancellationError { throw CancellationError() }
+        catch {
+            // The topic filter stops ordinary requests such as "let them see me".
+            // Plain text over the user's own screen may be read without it.
+            try Task.checkCancellation()
+            let session = LanguageModelSession(model: SystemLanguageModel(guardrails: .permissiveContentTransformations), instructions: rules + "\nReply with the exact name of that control and nothing else.")
+            let reply = try await session.respond(to: prompt, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 60)).content
+            guard let name = choices.first(where: { $0.caseInsensitiveCompare(reply.trimmingCharacters(in: CharacterSet(charactersIn: " \"“”.\n"))) == .orderedSame }) else { throw error }
+            return name
+        }
+    }
+
+    private static func guided(_ rules: String, _ prompt: String, _ choices: [String]) async throws -> String {
         let schema = try GenerationSchema(root: DynamicGenerationSchema(name: "Match", properties: [
             .init(name: "wanted", description: "What the user wants to happen, in a few plain words, with common other words for it", schema: .init(type: String.self)),
             .init(name: "control", schema: .init(name: "Control", anyOf: choices))

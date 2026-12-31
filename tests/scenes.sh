@@ -1,5 +1,5 @@
 #!/bin/bash
-# tests/scenes.sh [dev|held|seen|unseen] [share that must pass]. Needs Apple Intelligence.
+# tests/scenes.sh [dev|held|seen|unseen|fresh] [share that must pass]. Needs Apple Intelligence.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 tests/scenes.py > build/scenes.json

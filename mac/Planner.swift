@@ -97,7 +97,17 @@ extension Planner {
             + (listed.isEmpty ? "" : "\nControls: " + listed.joined(separator: ", "))
             + (scene.windows.isEmpty || unknown ? "" : "\nOther open windows: " + scene.windows.joined(separator: ", "))
         for attempt in 0..<2 {
-            let written = try named(try await model.write(prompt + "\nRequest: \(goal)"), listed, scene, model)
+            let raw: String
+            do { raw = try await model.write(prompt + "\nRequest: \(goal)") }
+            catch {
+                // The model would not plan this. It may still match one control.
+                try Task.checkCancellation()
+                let look = "@look " + String(decoding: try JSONEncoder().encode(goal), as: UTF8.self)
+                let body = try await settle(goal, look, listed, scene, model)
+                guard body != look else { throw error }
+                return .run(body)
+            }
+            let written = try named(raw, listed, scene, model)
             let (steps, filled) = try await fill(written, goal, scene, model, report)
             try Task.checkCancellation()
             if ProcessInfo.processInfo.environment["TERN_TRACE"] != nil { report("Steps · " + steps.replacingOccurrences(of: "\n", with: " → ").replacingOccurrences(of: "\t", with: " ")) }

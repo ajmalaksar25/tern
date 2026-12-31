@@ -586,6 +586,7 @@ import Carbon
         updateLiveMenu()
         mic?.stop(cancel: true) { _ in }
         mic = nil
+        Voice.shared.stop()
         Ink.shared.clear()
         hud.clearCursor()
         hud.update(.idle)

@@ -28,7 +28,7 @@ if [[ " $* " == *" --manual "* ]]; then
 fi
 nice -n 12 swiftc -swift-version 5 -target arm64-apple-macos26 -parse-as-library \
   -I build -I .deps/asr/include -import-objc-header mac/Bridge.h \
-  mac/{Agent,Intent,Planner,Windows,Context,Evidence,Tools,AppNames,Browser,Design,HUD,Board,Folders,Desktop}.swift build/Suffixes.swift tests/Outcomes.swift \
+  mac/{Agent,Intent,Planner,Windows,Context,Evidence,Tools,AppNames,Browser,Design,HUD,Board,Folders,Desktop,Voice}.swift build/Suffixes.swift tests/Outcomes.swift \
   build/Freefall{Core,Client}.o build/libslip.a -o build/outcomes/check
 FIXTURE_ACTIVATE=1 "build/$name" &
 fixture=$!

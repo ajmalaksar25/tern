@@ -20,7 +20,7 @@ struct Problem: Error {
             try autoreleasepool {
                 var bytes = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
                 var turns: [String] = [], drafts = 0, levels = 0
-                let converter = try Resampler(format)
+                let converter = try Resampler(format, to: Speech.format)
                 let start = CFAbsoluteTimeGetCurrent()
                 let emit: ((String) -> Void)? = continuous ? { turns.append($0) } : nil
                 let session = try LiveSpeech(model: model, accurate: accurate, partial: { _ in drafts += 1 }, turn: emit)

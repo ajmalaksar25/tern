@@ -22,6 +22,7 @@ enum Planner {
         ("pressKeys", "shortcut such as cmd+z for undo, cmd+w to close a tab or window, cmd+r to reload"),
         ("scroll", "up or down"),
         ("openFolder", "folder path such as Documents/Work"),
+        ("openFile", "file name | app, when the user names a file to open, such as plan.pdf | Preview"),
         ("renameFiles", "folder path | first new name, such as Desktop/trip | trip-1"),
         ("createReminder", "what and when, in the user's words"),
         ("systemSetting", "setting = value, such as Dark Mode = on, Volume = 40, Mute = on"),
@@ -30,7 +31,14 @@ enum Planner {
         ("ask", "one question, only if the request cannot be understood"),
     ]
 
-    static let rules = """
+    // Only a request that names a file sees this one. A small model uses whatever it is offered.
+    static func offered(_ request: String) -> [(name: String, use: String)] {
+        let file = #"\b(open|show|view|bring up|pull up)\b.*(\b(file|pdf|spreadsheet|presentation)\b|\w\.(?!com\b|org\b|net\b)[a-z]\w{1,4}\b)"#
+        return request.range(of: file, options: [.regularExpression, .caseInsensitive]) != nil ? tools : tools.filter { $0.name != "openFile" }
+    }
+
+    static func rules(_ tools: [(name: String, use: String)]) -> String {
+        """
         Turn a spoken Mac request into an ordered plan of tool calls that finishes the whole request, with no extra steps.
         Tools and their argument:
         \(tools.map { "\($0.name): \($0.use)." }.joined(separator: "\n"))
@@ -46,8 +54,10 @@ enum Planner {
         "open my pinfold" = newTab pinfold.com
         "pause the film" while Bear is in front and Films: Dune is open = switchTo Films: Dune, lookAgain pause the film
         """
+    }
 
-    static func write(_ prompt: String) async throws -> String {
+    static func write(_ prompt: String, _ request: String) async throws -> String {
+        let tools = offered(request)
         let step = DynamicGenerationSchema(name: "Step", properties: [
             .init(name: "tool", schema: .init(name: "Tool", anyOf: tools.map(\.name))),
             .init(name: "argument", schema: .init(type: String.self))
@@ -57,7 +67,7 @@ enum Planner {
         ]), dependencies: [])
         // A free-text argument can otherwise run on until the context is full.
         let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 300)
-        let reply = try await LanguageModelSession(instructions: rules).respond(to: prompt, schema: schema, options: options)
+        let reply = try await LanguageModelSession(instructions: rules(tools)).respond(to: prompt, schema: schema, options: options)
         return try reply.content.value([GeneratedContent].self, forProperty: "steps").map {
             let argument = try $0.value(String.self, forProperty: "argument").replacingOccurrences(of: "\n", with: "\r").replacingOccurrences(of: "\t", with: " ")
             return "\(try $0.value(String.self, forProperty: "tool"))\t\(argument)"
@@ -92,13 +102,15 @@ extension Planner {
     static func author(_ goal: String, _ scene: Scene, unknown: Bool = false, model: IntentModel, report: (String) -> Void) async throws -> Plan {
         var scene = scene
         let said = scene.said
-        let listed = Array(try Blood.rank(goal, scene.controls, only: unknown).prefix(120))
+        // The controls in front mean nothing to a request about another app.
+        let apps = try Blood.named(goal, model.names), elsewhere = !apps.isEmpty && !apps.contains(scene.front)
+        let listed = elsewhere ? [] : Array(try Blood.rank(goal, scene.controls, only: unknown).prefix(120))
         var prompt = "\(scene.said)\nApp in front: \(scene.front)"
             + (listed.isEmpty ? "" : "\nControls: " + listed.joined(separator: ", "))
             + (scene.windows.isEmpty || unknown ? "" : "\nOther open windows: " + scene.windows.joined(separator: ", "))
         for attempt in 0..<2 {
             let raw: String
-            do { raw = try await model.write(prompt + "\nRequest: \(goal)") }
+            do { raw = try await model.write(prompt + "\nRequest: \(goal)", goal) }
             catch {
                 // The model would not plan this. It may still match one control.
                 try Task.checkCancellation()
@@ -208,7 +220,8 @@ extension Planner {
         // What is meant may be in a window behind this one, or a link in the text.
         // "That link" is in front of the user, not in some other window.
         let windows = Dictionary((Blood.points(goal) ? [] : scene.windows).map { ("Go to window \($0)", $0) }, uniquingKeysWith: { a, _ in a })
-        let links = Dictionary(Blood.points(goal) || goal.contains(" the ") ? try Blood.addresses(scene.seen).map { ("Open link \($0)", $0) } : [], uniquingKeysWith: { a, _ in a })
+        let opens = goal.range(of: #"\b(open|visit|follow|link|site|website|page)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let links = Dictionary(opens && (Blood.points(goal) || goal.contains(" the ")) ? try Blood.addresses(scene.seen).map { ("Open link \($0)", $0) } : [], uniquingKeysWith: { a, _ in a })
         guard var choice = try await pick(goal, after: "", names + windows.keys.sorted() + links.keys.sorted(), model: model) else { return body }
         if let planned, planned != choice, names.contains(planned) {
             choice = try await pick(goal, after: "", [planned, choice], model: model) ?? planned

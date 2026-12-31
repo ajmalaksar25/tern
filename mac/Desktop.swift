@@ -79,6 +79,7 @@ struct Screen {
         pid = id
         text = "\(app.localizedName ?? "App") \(mapping.shotW)x\(mapping.shotH)\n"
         guard AXPermission.trusted else { return }
+        if let silent = Desktop.silent(id) { text += silent + "\n"; return }
         let root = AXNode.application(pid: id)
         let focus = root.focused
         if let w = root.attr(kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() {
@@ -251,8 +252,26 @@ final class Desktop {
 
     deinit { watcher?.stop() }
 
+    // macOS waits six seconds for each question to an app that is stuck, and a screen takes dozens.
+    private static let wait: Float = {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)
+        return 1.5
+    }()
+
+    // Says so when an app has stopped answering, often because macOS is asking the user something about it.
+    static func silent(_ pid: pid_t) -> String? {
+        let start = ContinuousClock.now, limit = Double(wait)
+        var role: CFTypeRef?
+        // An app that is still starting fails at once. Only one that is stuck uses up the time.
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXRoleAttribute as CFString, &role) == .cannotComplete,
+              ContinuousClock.now - start >= .seconds(limit * 0.9) else { return nil }
+        let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "The app"
+        return "\(name) isn’t answering. macOS may be waiting for your reply to a question about it."
+    }
+
     init(_ mode: InputMode, _ target: String?) {
         self.mode = mode
+        _ = Self.wait
         let poster = mode == .drive || mode == .background ? InterruptiblePoster(CGEventPoster()) : nil
         executor = Executor(mode: mode, targetApp: target, poster: poster)
         // Speech splits names. "quick time" and "text edit" are one app each.

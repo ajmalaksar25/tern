@@ -4,6 +4,7 @@ import EventKit
 import FreefallClient
 import FreefallCore
 import FoundationModels
+import UniformTypeIdentifiers
 
 // Outcomes the Mac can reach and read back without steering a window.
 enum SystemControl {
@@ -185,7 +186,10 @@ extension Agent {
         case "@scroll": return try await desk.perform(desk.parse(Blood.plan("scroll \(rest)", desk.pointer.x, desk.pointer.y)))
         case "@compose":
             let body = try await compose(text(), goal)
-            return try await desk.perform(.type(text: body)) + "\n" + body
+            return try await execute(.type(text: body)) + "\n" + body
+        case "@file":
+            let fields = try JSONDecoder().decode([String].self, from: Data(rest.utf8))
+            return try await openFile(desk.folders.file(fields[0]), in: fields[1])
         case "@remind":
             let reminder = Reminder(try text())
             guard !reminder.title.isEmpty else { throw Problem("What should I remind you about?") }
@@ -205,7 +209,7 @@ extension Agent {
         }
     }
 
-    static let tools: Set<String> = ["@window", "@setting", "@menu", "@save", "@submit", "@scroll", "@compose", "@remind", "@rename"]
+    static let tools: Set<String> = ["@window", "@setting", "@menu", "@save", "@submit", "@scroll", "@compose", "@file", "@remind", "@rename"]
     // These confirm their own outcome. The others depend on what the app shows.
     static let confirmed: Set<String> = ["@window", "@answer", "@look", "@setting", "@save", "@remind", "@rename"]
 
@@ -253,9 +257,99 @@ extension Agent {
         }
     }
 
+    // A new document may first ask for a template. Take the one it offers.
+    func readyToWrite() async throws {
+        guard desk.mode == .drive || desk.mode == .background, let pid = desk.executor.elementApp() else { return }
+        let app = AXNode.application(pid: pid), deadline = ContinuousClock.now + .seconds(4)
+        var quiet = 0
+        while ContinuousClock.now < deadline, quiet < 5 {
+            let role = app.focused?.role ?? ""
+            if AXNode.textRoles.contains(role) { return }
+            // Only a list of templates. A notice has a default button too.
+            if ["AXList", "AXGrid", "AXBrowser", "AXOutline", "AXTable"].contains(role) {
+                quiet = 0
+                if let window = app.attr(kAXFocusedWindowAttribute).map({ AXNode($0 as! AXUIElement) }),
+                   let offer = window.attr(kAXDefaultButtonAttribute).map({ AXNode($0 as! AXUIElement) }), offer.enabled, !offer.title.isEmpty {
+                    let title = offer.title
+                    try await desk.approve("click", title)
+                    try await desk.observing { _ = offer.perform(kAXPressAction) }
+                    report("click \(title)")
+                }
+            } else if !role.isEmpty { quiet += 1 }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    // Some editors draw their page themselves and show Accessibility no text
+    // field. If their own Paste command is ready, they do take text.
+    func paste(_ text: String) async throws -> String? {
+        guard desk.mode == .drive else { return nil }
+        let board = NSPasteboard.general
+        let kept = (board.pasteboardItems ?? []).map { item in
+            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+        }
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        // Clipboard histories leave these alone.
+        for mark in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] { item.setData(Data(), forType: .init(mark)) }
+        board.clearContents()
+        board.writeObjects([item])
+        let mine = board.changeCount
+        defer {
+            if board.changeCount == mine {
+                board.clearContents()
+                board.writeObjects(kept.map { data in
+                    let item = NSPasteboardItem()
+                    for (type, value) in data { item.setData(value, forType: type) }
+                    return item
+                })
+            }
+        }
+        let name = desk.command(for: ["cmd", "v"]) ?? "Paste", undo = desk.command(for: ["cmd", "z"]) ?? "Undo"
+        func last() throws -> String { try commands().first { $0.title.hasPrefix(undo.components(separatedBy: " ")[0]) }.map { "\($0.title) \($0.node.enabled)" } ?? "" }
+        let before = try last()
+        guard let command = try commands().first(where: { $0.title == name }), command.node.enabled else { return nil }
+        try await desk.observing { guard command.node.perform(kAXPressAction) else { throw Problem("\(name) didn’t respond.") } }
+        // Its Undo command now names what just happened.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while try last() == before {
+            guard ContinuousClock.now < deadline else { return "pasted" }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        desk.answered = true
+        return "pasted"
+    }
+
+    private func openFile(_ url: URL, in name: String) async throws -> String {
+        let app: URL?
+        if name.isEmpty { app = NSWorkspace.shared.urlForApplication(toOpen: url) }
+        else if case .app(let path) = desk.executor.resolveOpen(name) { app = URL(fileURLWithPath: path) }
+        else { throw Problem("Couldn’t find \(name).") }
+        guard let app else { throw Problem("No app opens \(url.lastPathComponent).") }
+        let said = "\(url.lastPathComponent) in \(app.deletingPathExtension().lastPathComponent)"
+        if desk.mode == .dryRun { return "Would open \(said)" }
+        let how = NSWorkspace.OpenConfiguration()
+        how.activates = desk.mode == .drive
+        func titles(_ pid: pid_t?) -> [String] { pid.map { AXNode.application(pid: $0).allWindows.map(\.title).filter { !$0.isEmpty }.sorted() } ?? [] }
+        let before = titles(NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }?.processIdentifier)
+        let running = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: how)
+        // The window carries the file, its name, or a title of its own that wasn't there before.
+        let stem = url.deletingPathExtension().lastPathComponent, root = AXNode.application(pid: running.processIdentifier)
+        let deadline = ContinuousClock.now + .seconds(5)
+        desk.answered = false
+        while !desk.answered, ContinuousClock.now < deadline {
+            desk.answered = root.allWindows.contains { window in
+                (window.attr("AXDocument") as? String).flatMap(URL.init(string:))?.standardizedFileURL == url.standardizedFileURL || window.title.localizedCaseInsensitiveContains(stem)
+            } || !Set(titles(running.processIdentifier)).subtracting(before).isEmpty
+            if !desk.answered { try await Task.sleep(for: .milliseconds(80)) }
+        }
+        return "Opened \(said)"
+    }
+
     // Every command in the app's menu bar, without opening a menu.
-    private func menu(_ name: String) async throws -> String {
+    private func commands() throws -> [(path: String, title: String, node: AXNode)] {
         guard AXPermission.trusted else { throw Problem(Desktop.permissionMessage) }
+        if let stuck = desk.executor.elementApp().flatMap(Desktop.silent) { throw Problem(stuck) }
         guard let pid = desk.executor.elementApp(), let value = AXNode.application(pid: pid).attr(kAXMenuBarAttribute) else { throw Problem("This app has no menu bar.") }
         var items = [(path: String, title: String, node: AXNode)]()
         func walk(_ node: AXNode, _ path: [String]) {
@@ -269,6 +363,11 @@ extension Agent {
         }
         walk(AXNode(value as! AXUIElement), [])
         guard !items.isEmpty else { throw Problem("This app’s menus can’t be read.") }
+        return items
+    }
+
+    private func menu(_ name: String) async throws -> String {
+        let items = try commands()
         let wanted = name.replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "")
         let rows = items.enumerated().map { "\($0)\t\($1.title.replacingOccurrences(of: "…", with: ""))" }.joined(separator: "\n")
         var pick = Int(try Blood.match(wanted, rows))
@@ -289,28 +388,72 @@ extension Agent {
         return "Chose \(item.path)"
     }
 
-    private func save(_ name: String) async throws -> String {
-        if desk.mode == .dryRun { return "Would save\(name.isEmpty ? "" : " as \(name)")" }
+    private func save(_ path: String) async throws -> String {
+        if desk.mode == .dryRun { return "Would save\(path.isEmpty ? "" : " as \(path)")" }
+        let name = path.split(separator: "/").last.map(String.init) ?? ""
+        let folder = path.contains("/") ? try desk.folders.resolve(String(path.dropLast(name.count + 1))) : nil
+        if let folder, FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) {
+            throw Problem("\(folder.lastPathComponent) already has \(name). Nothing was saved.")
+        }
         guard let pid = desk.executor.elementApp() else { throw Problem("Which window should I save?") }
         let app = AXNode.application(pid: pid)
         func window() -> AXNode? { app.attr(kAXFocusedWindowAttribute).map { AXNode($0 as! AXUIElement) } }
-        func panel() -> AXNode? { window().flatMap { w in w.children.first { $0.role == "AXSheet" } ?? (w.subrole == "AXDialog" ? w : nil) } }
+        func panel() -> AXNode? { window().flatMap { w in w.role == "AXSheet" ? w : w.children.first { $0.role == "AXSheet" } ?? (w.subrole == "AXDialog" ? w : nil) } }
+        // A web page or a script is plain text. An editor of styled text may first have to drop the styles.
+        if let type = UTType(filenameExtension: (name as NSString).pathExtension), type.conforms(to: .text), !type.conforms(to: .rtf),
+           let plain = try commands().first(where: { $0.title == "Make Plain Text" && $0.node.enabled }) {
+            try await desk.observing { _ = plain.node.perform(kAXPressAction) }
+            if panel() != nil { _ = try await desk.perform(.press(keys: ["return"])) }
+        }
         _ = try await desk.perform(.press(keys: ["cmd", "s"]))
         var deadline = ContinuousClock.now + .milliseconds(900)
         while panel() == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(40)) }
         guard panel() != nil else {
             // The document already has a file.
             guard window()?.attr("AXModified") as? Bool != true else { throw Problem("The document still has unsaved changes.") }
+            let stem = (name as NSString).deletingPathExtension, title = window()?.title ?? ""
+            guard stem.isEmpty || title.localizedCaseInsensitiveContains(stem) else { throw Problem("This document is already saved as \(title). Use Save As or Duplicate for a new name.") }
             return "Saved \(window()?.title ?? "")"
         }
         guard !name.isEmpty else { throw Problem("What should I call this file?") }
         guard app.focused?.role == "AXTextField" else { throw Problem("The save window didn’t offer a name field.") }
         _ = try await desk.perform(.press(keys: ["cmd", "a"]))
         _ = try await desk.perform(.type(text: name))
+        if let folder {
+            // Every Mac save window takes a typed folder this way.
+            let field = app.focused
+            _ = try await desk.perform(.press(keys: ["cmd", "shift", "g"]))
+            deadline = ContinuousClock.now + .seconds(2)
+            func moved() -> Bool { app.focused.map { now in now.role == "AXTextField" && field.map { !CFEqual($0.element, now.element) } ?? true } ?? false }
+            while !moved() {
+                guard ContinuousClock.now < deadline else { throw Problem("The save window didn’t let me choose a folder.") }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            _ = try await desk.perform(.press(keys: ["cmd", "a"]))
+            _ = try await desk.perform(.type(text: folder.path))
+            // The first Return may only accept the suggestion under the path.
+            for _ in 0..<3 where moved() {
+                _ = try await desk.perform(.press(keys: ["return"]))
+                deadline = ContinuousClock.now + .milliseconds(900)
+                while moved() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(40)) }
+            }
+            guard !moved() else { throw Problem("The save window didn’t go to \(folder.lastPathComponent).") }
+        }
         _ = try await desk.perform(.press(keys: ["return"]))
         deadline = ContinuousClock.now + .seconds(3)
-        while panel() != nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(60)) }
+        let ending = "." + (name as NSString).pathExtension
+        while let open = panel(), ContinuousClock.now < deadline {
+            // macOS asks which ending to keep when it isn't the usual one for this document.
+            if ending != ".", let keep = open.children.first(where: { $0.role == "AXButton" && $0.title.hasSuffix(ending) }) {
+                try await desk.observing { _ = keep.perform(kAXPressAction) }
+            }
+            try await Task.sleep(for: .milliseconds(60))
+        }
         guard panel() == nil else { throw Problem("The save window is still open. A file called \(name) may already exist.") }
+        if let folder {
+            guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) else { throw Problem("\(name) is not in \(folder.lastPathComponent).") }
+            return "Saved \(name) in \(folder.lastPathComponent)"
+        }
         let stem = (name as NSString).deletingPathExtension
         while window()?.title.localizedCaseInsensitiveContains(stem) != true {
             guard ContinuousClock.now < deadline else { throw Problem("Couldn’t confirm that \(name) was saved.") }
@@ -325,9 +468,12 @@ extension Agent {
         let writer = LanguageModelSession(instructions: """
             Write the text the user asked for, ready to paste into their document. Use only facts from the request.
             No title, notes, options, placeholders in brackets or commentary unless the request asks for them.
+            For a web page, code or another file format, write its complete source and nothing around it.
             """)
         let body = try await writer.respond(to: "Request: \(goal)\nWrite: \(what)", options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 1200)).content
         try Task.checkCancellation()
+        // Models like to wrap source in a fence.
         return body.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"^```\w*\n|\n?```$"#, with: "", options: .regularExpression)
     }
 }

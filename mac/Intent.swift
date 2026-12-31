@@ -16,7 +16,7 @@ struct IntentModel {
         return try answer.content.value(String.self, forProperty: "choice")
     }
 
-    var write: (String) async throws -> String = Planner.write
+    var write: (String, String) async throws -> String = Planner.write
 
     // A choice that follows a few words about what is wanted, which is what lets
     // a small model connect "hang up" with "Leave call".
@@ -134,6 +134,9 @@ extension Agent {
         case "@menu": return try "Would choose \(text(String(step.dropFirst(6)))) in the menus"
         case "@answer": return "Would answer from what is on screen"
         case "@pick": return "Would use the control for it there"
+        case "@file":
+            let file = try JSONDecoder().decode([String].self, from: Data(step.dropFirst(6).utf8))
+            return "Would open \(file[0])" + (file[1].isEmpty ? "" : " in \(file[1])")
         case "@name" where parts.count == 3: return try "Would \(parts[1]) \(text(parts[2]))"
         default: return nil
         }

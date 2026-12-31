@@ -225,6 +225,12 @@ enum Blood {
         return try read { slip_rank(q, q.count, r, r.count, only, $0, $1) }.split(separator: "\n").map(String.init)
     }
 
+    // The installed apps a request names.
+    static func named(_ request: String, _ apps: [String]) throws -> [String] {
+        let q = Array(request.utf8), a = Array(apps.joined(separator: "\n").utf8)
+        return try read { slip_named(q, q.count, a, a.count, $0, $1) }.split(separator: "\n").map(String.init)
+    }
+
     static func bind(_ request: String, _ scene: Scene, apps: [String], steps: String, last: Bool) throws -> String {
         let q = Array(request.utf8), f = Array(scene.front.utf8), c = Array(scene.said.utf8)
         let a = Array(apps.joined(separator: "\n").utf8), w = Array(scene.windows.joined(separator: "\n").utf8), s = Array(steps.utf8)
@@ -400,7 +406,7 @@ final class Agent {
             guard !directOnly else { throw Problem("No direct match. Choose Automatic in Settings to use the local planner.") }
             return try await reason(goal)
         }
-        let parsed = lines.components(separatedBy: "\n")
+        let parsed = raw ? lines.components(separatedBy: "\n") : lines.components(separatedBy: "\n").map(Web.local)
         var steps = raw ? parsed : try desk.folders.steps(parsed)
         if verify && !resuming { steps.append("@verify") }
         if !resuming { memory.begin(goal, steps: steps) }
@@ -511,6 +517,7 @@ final class Agent {
                 steps.append(next)
                 continue
             }
+            if step == "press cmd+n", index + 1 < steps.count, steps[index + 1].hasPrefix("type ") || steps[index + 1].hasPrefix("@compose ") { try await readyToWrite() }
             if command.isMutating { desk.screen = Screen() }
         }
         return result
@@ -533,7 +540,13 @@ final class Agent {
     }
 
     func execute(_ command: Command) async throws -> String {
-        let result = try await desk.perform(command)
+        let result: String
+        do { result = try await desk.perform(command) }
+        catch let problem as Problem {
+            guard case .type(let text) = command, problem.localizedDescription.hasPrefix("input_not_focused"), !text.hasSuffix("\n"),
+                  let pasted = try await paste(text) else { throw problem }
+            return pasted
+        }
         guard case .open(let name) = command else { return result }
         memory.web = nil
         let app: URL?

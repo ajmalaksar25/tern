@@ -72,6 +72,12 @@ pub fn installed_ffi(name: [u8], apps: [u8], mut dest: [u8]) -> u64 {
     send(installed(std.text.from_utf8_slice(name) ?? "", std.text.from_utf8_slice(apps) ?? ""), mut dest)
 }
 
+test "an app is meant by its first or last word" {
+    let apps = "Bluetooth File Exchange\nGoogle Chrome\nQuickTime Player"
+    assert named_apps("open the file fish", apps).is_empty()
+    assert named_apps("open it in chrome", apps).len() == 1
+}
+
 test "a spoken name finds the installed one" {
     let apps = "Whisperer\nTextEdit\nQuickTime Player\nOrchardStand\nGoogle Chrome\nChrome Remote"
     assert installed("text edit", apps) == "TextEdit"
@@ -93,7 +99,8 @@ priv fn named_apps(request: str, apps: str) -> Vec<str> {
         let forms = Vec.new<str>()
         forms.push(a.clone())
         for w in a.split(" ") {
-            if w.len() > 3 && installed(w, apps) == app { forms.push(" $w ") }
+            // A name is shortened to its first or last word: Chrome, not the File in Bluetooth File Exchange.
+            if w.len() > 3 && (a.starts_with(" $w ") || a.ends_with(" $w ")) && installed(w, apps) == app { forms.push(" $w ") }
         }
         let hit = false
         for form in forms {
@@ -104,6 +111,11 @@ priv fn named_apps(request: str, apps: str) -> Vec<str> {
         if hit { out.push(app.clone()) }
     }
     out
+}
+
+@export("slip_named")
+pub fn named_ffi(request: [u8], apps: [u8], mut dest: [u8]) -> u64 {
+    send(std.text.join(named_apps(std.text.from_utf8_slice(request) ?? "", std.text.from_utf8_slice(apps) ?? ""), "\n"), mut dest)
 }
 
 // Words with an inner dot, such as example.org/Docs. Numbers are not addresses.
@@ -280,13 +292,25 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
     }
     // More clicks than the request has parts, none of them named: that is the
     // list of controls read back, not a plan.
-    if clicks == 0 && guesses > parts(request) { return "run\n@look ${std.json.encode(request)}" }
+    if clicks == 0 && guesses > parts(request) { return look(request, wanted, facts.front) }
+    let keys_said = key_list(request)
+    let pressed = false
+    let saved = ""
+    let writes = false
+    for i in 0..tools.len() { if tools[i] == "typeText" || tools[i] == "composeText" { writes = true } }
     for i in 0..tools.len() {
         let a = arguments[i].clone()
         // "System Settings, Mute = on" is a setting that landed in the wrong tool.
         let tool = if tools[i] == "menu" && a.contains("=") { "systemSetting" } else { tools[i].clone() }
         // The controls the model saw belong to the window it is leaving.
         if moved && (tool == "click" || tool == "lookAgain" || tool == "menu") { continue }
+        // "Save it as X, then open it in Y" opens X.
+        if tool == "openApp" && !saved.is_empty() && spaced(request).contains(" open it ") {
+            let app = installed(a, facts.apps)
+            lines.push("@file ${pair(saved, app)}")
+            opened.push(move app)
+            continue
+        }
         if tool == "openApp" || (tool == "newDocument" && !a.is_empty() && opened.is_empty()) {
             let app = installed(a, facts.apps)
             // An app the user named beats one that only sounds like another word of theirs.
@@ -349,6 +373,10 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
             }
             "webSearch" => {
                 // Opening Comet does not also mean looking up "comet".
+                if !asks_web(request) {
+                    if last { return look(request, wanted, facts.front) }
+                    return "revise\nThe user did not ask to search the web. Use a control, a menu, or lookAgain."
+                }
                 let repeated = a.is_empty()
                 for o in opened { if spaced(o).contains(spaced(a)) { repeated = true } }
                 if repeated { "" } else { operation("web", "find", "", a) }
@@ -364,12 +392,19 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
             "chooseResult" => { let n = digits(a); if n.is_empty() || n == "0" { n = "1" }; "@ordinal $n" }
             "click" => if a.is_empty() || (clicks > 0 && !mentions(everything, a)) { "" } else { "@name click ${std.json.encode(bare_control(a))}" }
             "newDocument" => {
-                if a.is_empty() || !installed(a, facts.apps).is_empty() || !mentions(request, a) { "press cmd+n" }
+                if a.is_empty() || writes || !installed(a, facts.apps).is_empty() || !mentions(request, a) { "press cmd+n" }
+                else if authored(request) { "press cmd+n\n@compose ${std.json.encode(a)}" }
                 else { "press cmd+n\n@look ${std.json.encode("name the new item $a")}" }
             }
-            "typeText" => if a.is_empty() { "" } else { "type ${std.json.encode(a.replace("\r", "\n"))}" }
+            // "Write a letter to Alex" describes the text. It is not the text.
+            "typeText" => if a.is_empty() { "" } else if described(request, a) { "@compose ${std.json.encode(a)}" } else if authored(request) && invented(everything, a) { "@compose ${std.json.encode(brief(request))}" } else { "type ${std.json.encode(a.replace("\r", "\n"))}" }
             "composeText" => if a.is_empty() { "" } else { "@compose ${std.json.encode(a)}" }
-            "saveDocument" => if spaced(request).contains(" save ") || spaced(request).contains(" export ") { "@save ${std.json.encode(a)}" } else { "" }
+            "saveDocument" => if spaced(request).contains(" save ") || spaced(request).contains(" export ") {
+                let name = a[0..a.find(",") ?? a.len()].trim()
+                let folder = place(request, name)
+                saved = if folder.is_empty() { name } else { "$folder/$name" }
+                "@save ${std.json.encode(saved)}"
+            } else { "" }
             "menu" => {
                 let item = a.clone()
                 loop () {
@@ -382,10 +417,15 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
             }
             "pressKeys" => {
                 let keys = chord(lower(a))
-                if a.is_empty() { "" }
+                if !keys_said.is_empty() {
+                    if pressed { continue }
+                    pressed = true
+                    std.text.join(keys_said, "\n")
+                }
+                else if a.is_empty() { "" }
                 else if !known_keys(keys, request) {
                     if tools.len() > 1 { continue }
-                    if last { return "run\n@look ${std.json.encode(request)}" }
+                    if last { return look(request, wanted, facts.front) }
                     return "revise\n$a is a guessed shortcut. Use click for a listed control, or menu."
                 }
                 else { "press $keys" }
@@ -402,18 +442,40 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
                 if r.is_empty() { return "revise\nrenameFiles needs a folder and the first new name, such as Desktop/trip | trip-1." }
                 r
             }
-            "createReminder" => if a.is_empty() { "" } else { "@remind ${std.json.encode(a)}" }
+            "openFile" => {
+                let i = a.find("|") ?? a.len()
+                let file = a[0..i].trim()
+                let app = installed(if i < a.len() { a[i+1..a.len()] } else if wanted.len() == 1 { wanted[0] } else { "" }, facts.apps)
+                if file.is_empty() || !mentions(everything, file) {
+                    if last { continue }
+                    return "revise\nThe user never named the file $file."
+                }
+                // The file's own app, unless the user named another.
+                let meant = false
+                for w in wanted { if w == app { meant = true } }
+                if !meant { app = "" }
+                if !app.is_empty() { opened.push(app.clone()) }
+                "@file ${pair(file, app)}"
+            }
+            "createReminder" => {
+                if a.is_empty() { "" }
+                else if !asks_reminder(everything) {
+                    if last { return look(request, wanted, facts.front) }
+                    return "revise\nThe user did not ask for a reminder."
+                }
+                else { "@remind ${std.json.encode(a)}" }
+            }
             "systemSetting" => {
                 let line = setting_line(a)
                 // "Mute me" is about a microphone in front of the user, not the speakers.
-                if line.starts_with("@setting mute ") && about_me(request) { return "run\n@look ${std.json.encode(request)}" }
+                if line.starts_with("@setting mute ") && about_me(request) { return look(request, wanted, facts.front) }
                 if line.starts_with("@setting pane ") { "$line\n@look ${std.json.encode(request)}" } else { line }
             }
             "lookAndAnswer" => "@answer ${std.json.encode(request)}"
             "lookAgain" => "@look ${std.json.encode(if a.is_empty() { request } else { a })}"
             "ask" => {
                 if !last { return "revise\nThe request is clear enough. Plan the tools that do it, with lookAgain for a part that needs the next screen." }
-                if a.is_empty() || compact(a) == compact(request) { return "run\n@look ${std.json.encode(request)}" }
+                if a.is_empty() || compact(a) == compact(request) { return look(request, wanted, facts.front) }
                 return "ask\n$a"
             }
             _ => "",
@@ -435,6 +497,117 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
     let gap = missing(request, body, wanted, facts.front)
     if gap.is_empty() { return "run\n$body" }
     if last { "run\n$body\n@look ${std.json.encode(gap)}" } else { "revise\nThe plan leaves out $gap." }
+}
+
+// Work it out on the screen, in the app the user named.
+priv fn look(request: str, wanted: Vec<str>, front: str) -> str {
+    let line = "@look ${std.json.encode(request)}"
+    if wanted.len() == 1 && wanted[0] != front { "run\nopen ${std.json.encode(wanted[0])}\n$line" } else { "run\n$line" }
+}
+
+priv fn has_any(text: str, words: str) -> bool {
+    let s = spaced(text)
+    for w in words.split(" ") { if !w.is_empty() && s.contains(" $w ") { return true } }
+    false
+}
+
+priv fn asks_reminder(text: str) -> bool { has_any(text, "remind reminder reminders forget todo task") || spaced(text).contains(" to do ") }
+
+// An order to change what is in front of the user is not a topic to look up.
+priv fn asks_web(request: str) -> bool {
+    let s = spaced(request).trim()
+    let first = s[0..s.find(" ") ?? s.len()]
+    !" turn change make convert hide show remove add move set resize create insert delete copy swap ".contains(" $first ") || has_any(request, "search find look web online google internet website")
+}
+
+priv fn authored(request: str) -> bool { has_any(request, "write draft compose") }
+
+// Text the user never said is the planner's own quick draft. The writer does it properly.
+priv fn invented(said: str, text: str) -> bool {
+    let known = spaced(said)
+    let all: u64 = 0
+    let new: u64 = 0
+    for w in spaced(text).split(" ") { if !w.is_empty() { all += 1; if !known.contains(" $w ") { new += 1 } } }
+    new * 2 >= all
+}
+
+// What to write, in the user's words: from "write" up to what happens to it next.
+priv fn brief(request: str) -> str {
+    let s = lower(request)
+    let from: u64 = 0
+    for verb in ["write ", "draft ", "compose "] { if from == 0 && s.contains(verb) { from = (s.find(verb) ?? 0) + verb.len() } }
+    let to = s.len()
+    for next in [", save ", " and save ", ", then ", " and then ", " then ", ". "] {
+        let j = s[from..to].find(next) ?? to
+        if from + j < to { to = from + j }
+    }
+    request[from..to].trim().clone()
+}
+
+priv fn described(request: str, text: str) -> bool {
+    let s = spaced(request)
+    let t = spaced(text)
+    for verb in ["write", "draft", "compose"] { for a in ["a", "an", "some", "the"] {
+        if s.contains(" $verb $a$t") || s.contains(" $verb$t") && t.starts_with(" $a ") { return true }
+    } }
+    false
+}
+
+// "in the Trips folder on the Desktop" is Desktop/Trips.
+priv fn place(request: str, name: str) -> str {
+    let s = lower(request)
+    let at = s.find(lower(name)) ?? 0
+    let i = s[at..s.len()].find(" in ") ?? s.len()
+    if i == s.len() { return "" }
+    let from = at + i + 4
+    let to = s.len()
+    for stop in [",", " then ", " and ", ". "] {
+        let j = s[from..to].find(stop) ?? to
+        if from + j < to { to = from + j }
+    }
+    let phrase = " ${request[from..to].trim()}"
+    while phrase.ends_with(".") { phrase = phrase[0..phrase.len()-1].clone() }
+    let outer = ""
+    for root in ["Desktop", "Documents", "Downloads"] {
+        for lead in [" on the ", " on my ", " in the ", " in my ", " in ", " the ", " my ", " "] {
+            let tail = lower("$lead$root")
+            if outer.is_empty() && lower(phrase).ends_with(tail) { outer = root.clone(); phrase = phrase[0..phrase.len()-tail.len()].clone() }
+        }
+    }
+    let inner = phrase.trim()
+    let folder = lower(inner).ends_with(" folder")
+    if folder { inner = inner[0..inner.len()-7].trim() }
+    for lead in ["the ", "my "] { if lower(inner).starts_with(lead) { inner = inner[lead.len()..inner.len()].trim() } }
+    if outer.is_empty() { return if folder { inner.clone() } else { "" } }
+    if inner.is_empty() { outer } else { "$outer/$inner" }
+}
+
+// "press up, left, down, right five times", in order and as often as asked.
+priv fn key_list(request: str) -> Vec<str> {
+    let none = Vec.new<str>()
+    let s = " ${lower(request).trim()}"
+    while s.ends_with(".") || s.ends_with("!") { s = s[0..s.len()-1].clone() }
+    let at = s.find(" press ") ?? s.len()
+    if at == s.len() { return none }
+    let rest = s[at+7..s.len()].clone()
+    let times: u64 = 1
+    let n: u64 = 2
+    for word in ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"] {
+        for tail in [" $word times", " $n times"] { if rest.ends_with(tail) { times = n; rest = rest[0..rest.len()-tail.len()].clone() } }
+        n = n + 1
+    }
+    if rest.ends_with(" twice") { times = 2; rest = rest[0..rest.len()-6].clone() }
+    let once = Vec.new<str>()
+    for part in rest.replace(" and ", ",").replace(" then ", ",").split(",") {
+        let k = chord(part.trim())
+        if k.is_empty() { continue }
+        if !(" up down left right space enter return tab esc escape delete pageup pagedown home end ".contains(" $k ") || k.contains("+")) { return none }
+        once.push("press $k")
+    }
+    if once.len() * times < 2 { return none }
+    let all = Vec.new<str>()
+    for i in 0..times { for k in once { all.push(k.clone()) } }
+    all
 }
 
 priv fn parts(request: str) -> u64 {
@@ -554,6 +727,36 @@ test "extra steps the user never asked for are left out" {
     assert sample("Rename the files in Desktop/photos to trip-1 to trip-5", "openFolder\tDesktop/photos\nrenameFiles\tDesktop/photos/* to trip-1, trip-2") == "run\n@rename [\"Desktop/photos\",\"trip-1\"]"
     assert sample("Turn on dark mode", "systemSetting\tDark Mode = on") == "run\n@setting dark on"
     assert sample("Turn off Bluetooth", "systemSetting\tBluetooth = off") == "run\n@setting pane Bluetooth\n@look \"Turn off Bluetooth\""
+}
+
+test "text that is described gets written, and a file goes where it was asked to" {
+    assert sample("Create a new Pages document and write a short letter to Alex", "openApp\tPages\nnewDocument\tshort letter to Alex\ntypeText\tshort letter to Alex") == "run\nopen \"Pages\"\npress cmd+n\n@compose \"short letter to Alex\""
+    assert sample("In TextEdit, write a list of fish, save it as fish.html in the trips folder on the Desktop, then open it in Safari.", "openApp\tTextEdit\nnewDocument\tlist of fish\nsaveDocument\tfish.html, trips folder on the Desktop\nopenApp\tSafari")
+        == "run\nopen \"TextEdit\"\npress cmd+n\n@compose \"list of fish\"\n@save \"Desktop/trips/fish.html\"\n@file [\"Desktop/trips/fish.html\",\"Safari\"]"
+    assert sample("In TextEdit, write a small page about fish, save it as fish.html", "openApp\tTextEdit\nnewDocument\t\ntypeText\tFish facts - They lay eggs in water\nsaveDocument\tfish.html").starts_with("run\nopen \"TextEdit\"\npress cmd+n\n@compose \"a small page about fish\"")
+    assert sample("Create a new Pages document and write a short letter to Alex", "openApp\tPages\nnewDocument\t\ntypeText\ta short letter to Alex") == "run\nopen \"Pages\"\npress cmd+n\n@compose \"a short letter to Alex\""
+    assert sample("In TextEdit, write buy milk and eggs", "openApp\tTextEdit\nnewDocument\t\ntypeText\tBuy milk and eggs") == "run\nopen \"TextEdit\"\npress cmd+n\ntype \"Buy milk and eggs\""
+    assert sample("open the file fish", "openFile\tfish | Finder") == "run\n@file [\"fish\",\"\"]"
+    assert sample("open plan.pdf in Pages", "openFile\tplan.pdf | Pages") == "run\n@file [\"plan.pdf\",\"Pages\"]"
+    assert place("save it as a.txt on my Mac", "a.txt") == ""
+    assert place("save it as a.txt in Documents", "a.txt") == "Documents"
+    assert place("save it as a.txt in the Tax folder and close it", "a.txt") == "Tax"
+}
+
+test "nothing is looked up or put on a list unless that was asked" {
+    assert sample("Turn this pie chart into a bar chart", "webSearch\tpie to bar chart").starts_with("revise\nThe user did not ask to search the web")
+    assert sample("Create a shortcut named Hello", "createReminder\tshortcut named Hello").starts_with("revise\nThe user did not ask for a reminder")
+    assert sample("don't let me forget the milk", "createReminder\tthe milk") == "run\n@remind \"the milk\""
+    assert bind("In Pages, make the text red", Facts { front: "Finder", said: "", apps: "Finder\nPages", windows: "" }, "ask\tIn Pages, make the text red", true) == "run\nopen \"Pages\"\n@look \"In Pages, make the text red\""
+}
+
+test "keys run in order and as often as asked" {
+    assert key_list("Play 2048: press up, left, down, right twice.").len() == 8
+    assert key_list("press up and left").len() == 2
+    assert key_list("press command shift 3 three times").len() == 3
+    assert key_list("press Send").is_empty()
+    assert key_list("press up").is_empty()
+    assert sample("press up, left twice", "pressKeys\tup\npressKeys\tleft") == "run\npress up\npress left\npress up\npress left"
 }
 
 test "a list of every control is not a plan" {

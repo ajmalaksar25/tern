@@ -73,6 +73,18 @@ import FreefallCore
         _ = try await sure.run("click Send")
         try expect(try await shows("Went out: See you at eight"), "a yes sends it")
 
+        // An app stuck behind a macOS question answers nothing, and must not hold Tern up.
+        if let room = Apps.find("TernRoom")?.processIdentifier {
+            kill(room, SIGSTOP)
+            defer { kill(room, SIGCONT) }
+            let start = ContinuousClock.now
+            var said = ""
+            do { said = try await agent().run("press cmd+k") } catch { said = error.localizedDescription }
+            kill(room, SIGCONT)
+            try expect(said.contains("isn’t answering") && ContinuousClock.now - start < .seconds(12), "a stuck app is reported, not waited for: \(said)")
+            try expect(try await shows("In the room"), "and works again once it answers")
+        }
+
         _ = try await sure.direct("@menu \"Show Lamp\"", "")
         try expect(try await shows("Lamp is lit"), "menu command chosen without opening the menu")
         let again = try await sure.direct("@menu \"Show Lamp\"", "") ?? ""

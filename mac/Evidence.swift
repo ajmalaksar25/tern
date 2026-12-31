@@ -90,6 +90,8 @@ extension Desktop {
     // Run one action and learn whether the app answered it.
     func observing<T>(_ target: AXNode? = nil, _ body: () async throws -> T) async throws -> T {
         guard mode == .drive || mode == .background, let pid = executor.elementApp() else { return try await body() }
+        // Loading something big can keep an app busy for a moment.
+        if Self.silent(pid) != nil, Self.silent(pid) != nil, let stuck = Self.silent(pid) { throw Problem(stuck) }
         let watcher = watch(pid)
         let before = Evidence(pid, target: target), labels = screen.pid == pid ? screen.labels : ""
         watcher.begin()

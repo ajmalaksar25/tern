@@ -50,7 +50,54 @@ struct Folders {
         return result
     }
 
+    private var usual: [URL] { ["Desktop", "Documents", "Downloads"].map { home.appendingPathComponent($0) } }
+
+    // A folder named without its place is in the home folder or where people keep things.
     func resolve(_ path: String) throws -> URL {
+        do { return try walk(path) }
+        catch let failure as Problem {
+            guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~") else { throw failure }
+            let found = usual.compactMap { try? Folders(home: $0).walk(path) }
+            guard found.count < 2 else { throw Problem("“\(path)” is in \(found.map { $0.deletingLastPathComponent().lastPathComponent }.joined(separator: " and ")). Which one?") }
+            guard let one = found.first else { throw failure }
+            return one
+        }
+    }
+
+    // A file by path, or by name from the usual folders and then Spotlight.
+    func file(_ path: String) throws -> URL {
+        let fm = FileManager.default, parts = path.split(separator: "/").map(String.init)
+        guard let name = parts.last else { throw Problem("Which file should I open?") }
+        func inside(_ folder: URL) -> URL? {
+            let items = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+            func same(_ text: String) -> Bool { text.caseInsensitiveCompare(name) == .orderedSame }
+            if let exact = items.first(where: { same($0.lastPathComponent) }) { return exact }
+            let close = items.filter { same($0.deletingPathExtension().lastPathComponent) }
+            return close.count == 1 ? close[0] : nil
+        }
+        if parts.count > 1 {
+            let folder = try resolve((path.hasPrefix("/") ? "/" : "") + parts.dropLast().joined(separator: "/"))
+            guard let found = inside(folder) else { throw Problem("No file named “\(name)” in \(folder.lastPathComponent).") }
+            return found
+        }
+        if let found = ([home] + usual).lazy.compactMap(inside).first { return found }
+        let search = Process(), pipe = Pipe()
+        search.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+        let quoted = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'").replacingOccurrences(of: "*", with: "\\*")
+        search.arguments = ["-onlyin", home.path, "(kMDItemFSName == '\(quoted)'cd || kMDItemFSName == '\(quoted).*'cd) && kMDItemContentType != 'public.folder'"]
+        search.standardOutput = pipe
+        search.standardError = FileHandle.nullDevice
+        try search.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        search.waitUntilExit()
+        func changed(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        guard let newest = output.split(separator: "\n").map({ URL(fileURLWithPath: String($0)) }).filter({ !$0.path.contains("/Library/") && !$0.path.contains("/.") }).max(by: { changed($0) < changed($1) }) else {
+            throw Problem("No file named “\(name)”.")
+        }
+        return newest
+    }
+
+    private func walk(_ path: String) throws -> URL {
         let fm = FileManager.default
         var parts = path.split(separator: "/").map(String.init)
         var current = path.hasPrefix("/") ? URL(fileURLWithPath: "/") : home

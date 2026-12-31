@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import FreefallClient
 import FreefallCore
 
@@ -47,6 +48,15 @@ enum Web {
               !(parts.count == 2 && "am bz cc java mk ml mm mov pl pm ps py rs sc sh so tf zip".split(separator:" ").contains(Substring(suffix))),
               host.range(of: #"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]+$"#, options: .regularExpression) != nil else { return nil }
         return url
+    }
+
+    // "open report.html" is a file on this Mac, not a site.
+    static func local(_ step: String) -> String {
+        guard let op = try? OperationLine(step), op.kind == "@web", op.action != "find", !op.second.contains("/"), link(op.second) == nil,
+              let type = UTType(filenameExtension: (op.second as NSString).pathExtension), type.isDeclared, !type.conforms(to: .application) else { return step }
+        let place = op.first.replacingOccurrences(of: #"^(the|my) "#, with: "", options: [.regularExpression, .caseInsensitive])
+        let pair = place.lowercased().hasSuffix(" folder") ? ["\(place.dropLast(7))/\(op.second)", ""] : [op.second, op.first]
+        return (try? JSONEncoder().encode(pair)).map { "@file " + String(decoding: $0, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/") } ?? step
     }
 
     // Any app may register for links. Browsers also declare that they browse.

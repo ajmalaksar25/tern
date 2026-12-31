@@ -277,10 +277,11 @@ final class Desktop {
         // Speech splits names. "quick time" and "text edit" are one app each.
         let exact = executor.resolveOpen
         executor.resolveOpen = { name in
-            if let target = exact(name) { return target }
-            let known = (Executor.installedApplications() + Web.browsers).map { $0.deletingPathExtension().lastPathComponent }
-            guard name.contains(" "), let close = try? Blood.installed(name, known), !close.isEmpty else { return nil }
-            return exact(close)
+            let apps = Executor.installedApplications() + Web.browsers
+            func called(_ name: String) -> OpenTarget? { apps.first { $0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) == .orderedSame }.map { .app(path: $0.path) } }
+            if let target = called(name) ?? exact(name) { return target }
+            guard name.contains(" "), let close = try? Blood.installed(name, apps.map { $0.deletingPathExtension().lastPathComponent }), !close.isEmpty else { return nil }
+            return called(close)
         }
         let opensLinks = executor.isBrowser
         executor.isBrowser = { opensLinks($0, $1) && Web.isBrowser($0) }

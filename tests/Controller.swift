@@ -141,7 +141,7 @@ extension MenuController {
             // A fixed name could be on screen, for instance in an editor showing this file.
             let absent = "Q" + String((0..<9).map { _ in "bdfgklmprtvz".randomElement()! })
             let missing = await replay("Open \(absent)")
-            precondition(missing.contains("Which installed app"), missing)
+            precondition(missing.contains("search?q=\(absent)"), missing)
             menu.stop()
             if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.perplexity.comet") != nil {
                 let fresh = await replay("No, I said open comet the browser.")

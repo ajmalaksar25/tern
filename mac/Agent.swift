@@ -169,6 +169,11 @@ enum Blood {
         return try read { slip_installed(q, q.count, rows, rows.count, $0, $1) }
     }
 
+    static func destination(_ request: String, _ apps: [String]) throws -> [String] {
+        let q = Array(request.utf8), rows = Array(apps.joined(separator: "\n").utf8)
+        return try read { slip_destination(q, q.count, rows, rows.count, $0, $1) }.split(separator: "\t").map(String.init)
+    }
+
     static func verdict(_ answer: String) throws -> String {
         let bytes = Array(answer.utf8)
         return try read { slip_verdict(bytes, bytes.count, $0, $1) }
@@ -373,10 +378,12 @@ final class Agent {
             _ = desk.observe()
             if Planner.moment(goal, video: desk.video != nil) { lines = "" }
         }
+        // One app, site or address is looked up, not planned.
+        if !raw, !forcePlanner, !verify, let found = try await destination(goal, lines) { lines = found }
         // "open my facebook" names no installed app. It may still be a website.
-        if !raw, !forcePlanner, !verify, canPlan, !needsScreen(goal), try unknownApp(lines), case .open(let name) = try desk.parse(lines) {
+        else if !raw, !forcePlanner, !verify, canPlan, !needsScreen(goal), try unknownApp(lines), case .open(let name) = try desk.parse(lines) {
             // Under the name it is known by, after the user's own corrections.
-            lines = try await author("open \(name)", unknown: true)
+            lines = try await author("open \(name)", unknown: name)
         }
         else if !raw, (!forcePlanner || verify), canPlan, try Blood.turnPath(lines) == "plan" {
             if try await !selectPlan(goal, lines) {

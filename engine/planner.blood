@@ -79,6 +79,93 @@ pub fn installed_ffi(name: [u8], apps: [u8], mut dest: [u8]) -> u64 {
     send(installed(std.text.from_utf8_slice(name) ?? "", std.text.from_utf8_slice(apps) ?? ""), mut dest)
 }
 
+// How many letters differ, counting two swapped neighbours as one mistake.
+priv fn slips(a: str, b: str) -> u64 {
+    let width = b.len() + 1
+    let rows = Vec.new<u64>()
+    for j in 0..width { rows.push(j) }
+    for i in 1..a.len()+1 {
+        for j in 0..width {
+            if j == 0 { rows.push(i); continue }
+            let same = a.byte(i-1) == b.byte(j-1)
+            let best = rows[(i-1)*width + j-1] + (if same { 0 } else { 1 })
+            let gone = rows[(i-1)*width + j] + 1
+            let extra = rows[i*width + j-1] + 1
+            if gone < best { best = gone }
+            if extra < best { best = extra }
+            if i > 1 && j > 1 && a.byte(i-1) == b.byte(j-2) && a.byte(i-2) == b.byte(j-1) {
+                let swapped = rows[(i-2)*width + j-2] + 1
+                if swapped < best { best = swapped }
+            }
+            rows.push(best)
+        }
+    }
+    rows[a.len()*width + b.len()]
+}
+
+// The one installed app whose name was misspelled. Short names are too alike to guess.
+priv fn near(name: str, apps: str) -> str {
+    let q = compact(app_name(name))
+    if q.len() < 5 { return "" }
+    let found = ""
+    for app in apps.lines() {
+        let a = compact(app)
+        if a.len() < 5 || a.byte(0) != q.byte(0) || slips(q, a) > (if q.len() < 9 { 1 } else { 2 }) { continue }
+        found = if found.is_empty() { app.clone() } else { "?" }
+    }
+    if found == "?" { "" } else { found }
+}
+
+// What a request that only opens one thing is after, before any model is asked:
+// an address, a site by name, or an app whose name was misspelled.
+priv fn destination(request: str, apps: str) -> str {
+    let s = lower(request).trim()
+    while s.ends_with(".") || s.ends_with("!") || s.ends_with("?") { s = s[0..s.len()-1].clone() }
+    let rest = ""
+    let opens = false
+    for verb in ["open up ", "open ", "launch ", "go to ", "visit ", "take me to ", "pull up ", "bring up "] {
+        if rest.is_empty() && s.starts_with(verb) { rest = s[verb.len()..s.len()].trim(); opens = verb.starts_with("open") || verb == "launch " }
+    }
+    for w in ["the ", "my "] { if rest.starts_with(w) { rest = rest[w.len()..rest.len()].trim() } }
+    if rest.is_empty() || points(rest) { return "" }
+    for w in [" in ", " on ", " with ", " and ", " then ", " to ", " for ", " from ", ","] { if rest.contains(w) { return "" } }
+    for end in [" website", " web site", " site", " homepage", " home page"] {
+        if rest.ends_with(end) { return "site\t${rest[0..rest.len()-end.len()].trim()}" }
+    }
+    if !rest.contains(" ") && addresses(rest).len() == 1 {
+        let h = host(rest)
+        return if rest.ends_with(h) || rest.ends_with("$h/") { "address\t$h" } else { "" }
+    }
+    if !opens { return "" }
+    let app = installed(rest, apps)
+    if app.is_empty() { app = near(rest, apps) }
+    if app.is_empty() { "" } else { "app\t$app" }
+}
+
+@export("slip_destination")
+pub fn destination_ffi(request: [u8], apps: [u8], mut dest: [u8]) -> u64 {
+    send(destination(std.text.from_utf8_slice(request) ?? "", std.text.from_utf8_slice(apps) ?? ""), mut dest)
+}
+
+test "an app, a site and an address are told apart without a model" {
+    let apps = "Calendar\nSpotify\nNotes\nNumbers\nMotion\nWhatsApp"
+    assert destination("open spotify", apps) == "app\tSpotify"
+    assert destination("open spotfy", apps) == "app\tSpotify"
+    assert destination("Open my calender.", apps) == "app\tCalendar"
+    assert destination("open whatsap", apps) == "app\tWhatsApp"
+    assert destination("open notion", apps) == ""
+    assert destination("open the spotify website", apps) == "site\tspotify"
+    assert destination("open spotify.com website", apps) == "site\tspotify.com"
+    assert destination("open Example.in", apps) == "address\texample.in"
+    assert destination("go to https://www.example.org/", apps) == "address\texample.org"
+    assert destination("open example.org/docs", apps) == ""
+    assert destination("open spotify website in chrome", apps) == ""
+    assert destination("open that site", apps) == ""
+    assert destination("open their website", apps) == ""
+    assert destination("go to sleep", apps) == ""
+    assert slips("calender", "calendar") == 1 && slips("spotfiy", "spotify") == 1 && slips("", "abc") == 3
+}
+
 test "an app is meant by its first or last word" {
     let apps = "Bluetooth File Exchange\nGoogle Chrome\nQuickTime Player"
     assert named_apps("open the file fish", apps).is_empty()
@@ -457,7 +544,11 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
             "renameFiles" => {
                 let r = rename_line(a)
                 if r.is_empty() { return "revise\nrenameFiles needs a folder and the first new name, such as Desktop/trip | trip-1." }
-                r
+                // One step renames a whole folder. The model may write one for every file in it.
+                let place = r[0..r.find("\",\"") ?? r.len()].clone()
+                let again = false
+                for l in lines { if l.starts_with(place) { again = true } }
+                if again { "" } else { r }
             }
             "openFile" => {
                 let i = a.find("|") ?? a.len()
@@ -760,6 +851,7 @@ test "extra steps the user never asked for are left out" {
     assert sample("open blorptastic", "openApp\tNotes") == "revise\nThe user did not name Notes."
     assert sample("jot this down", "openApp\tNotes\npressKeys\tcmd+n") == "run\nopen \"Notes\"\npress cmd+n"
     assert sample("play some music", "openApp\tMusic\npressKeys\tspace") == "run\nopen \"Music\"\npress space"
+    assert sample("Rename the files in Desktop/photos to trip-1 to trip-3", "renameFiles\tDesktop/photos | trip-1\nrenameFiles\tDesktop/photos | trip-2\nrenameFiles\tDesktop/photos | trip-3") == "run\n@rename [\"Desktop/photos\",\"trip-1\"]"
     assert sample("Rename the files in Desktop/photos to trip-1 to trip-5", "openFolder\tDesktop/photos\nrenameFiles\tDesktop/photos/* to trip-1, trip-2") == "run\n@rename [\"Desktop/photos\",\"trip-1\"]"
     assert sample("Turn on dark mode", "systemSetting\tDark Mode = on") == "run\n@setting dark on"
     assert sample("Turn off Bluetooth", "systemSetting\tBluetooth = off") == "run\n@setting pane Bluetooth\n@look \"Turn off Bluetooth\""

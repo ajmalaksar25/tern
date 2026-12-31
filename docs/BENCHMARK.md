@@ -4,7 +4,7 @@ Test the union of [Skydive for Mac](https://help.openai.com/en/articles/20001745
 
 **S** draws on the Skydive guide and [launch examples](https://openai.com/index/meet-skydive/). **C** draws on HeyClicky and its [Mac changelog through 1.1.7](https://www.hiclicky.com/changelog). **Both** covers overlapping capabilities. These labels identify why we test a task, never a claim that either competitor passed the specific prompt. The [old public Clicky source](https://github.com/farzaa/clicky) predates the commercial app.
 
-**Tern 0.5.2 · 31 December 2026 · macOS 27.3**
+**Tern 0.5.3 · 31 December 2026 · macOS 27.3**
 
 11/11 local checks passed. Ten [public everyday tasks](https://openskydive.bot/benchmarks) for this kind of agent, run in the real apps and read back separately:
 

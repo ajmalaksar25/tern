@@ -4,8 +4,8 @@
 <key>CFBundleIdentifier</key><string>local.slipstream.agent</string>
 <key>CFBundleExecutable</key><string>Tern</string>
 <key>CFBundleName</key><string>Tern</string>
-<key>CFBundleVersion</key><string>14</string>
-<key>CFBundleShortVersionString</key><string>0.5.2</string>
+<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleShortVersionString</key><string>0.5.3</string>
 <key>CFBundleIconFile</key><string>Tern.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>

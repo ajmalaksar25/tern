@@ -180,6 +180,44 @@ import FreefallClient
         print("Finder cases 010/011, nested folders, model action, ambiguity and missing destination passed")
     }
 
+    // An installed app, a site installed as an app, the site itself, or a search, in that order.
+    static func places() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tern-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func app(_ name: String, _ info: [String: Any]) throws -> URL {
+            let url = folder.appendingPathComponent("\(name).app")
+            try FileManager.default.createDirectory(at: url.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: url.appendingPathComponent("Contents/Info.plist"))
+            return url
+        }
+        let apps = [try app("Calendar", [:]), try app("Lantern", ["CrAppModeShortcutURL": "https://www.lantern.example.org/?from=app"]),
+                    try app("Harbor", ["Manifest": ["start_url": "https://harbor.example.org/"]])]
+        var asked = [String]()
+        let agent = Agent(mode: .dryRun, target: nil) { _ in }
+        agent.desk.aliases = ["lantern": "Calendar"]
+        agent.model.applications = { apps }
+        agent.model.site = { asked.append($0); return $0 == "orchard" ? URL(string: "https://orchard.example.org") : nil }
+        for (said, wanted) in ["Open calendar.": #"open "Calendar""#, "open my calender": #"open "Calendar""#,
+                               "open lantern": #"open "Calendar""#, "open harbor": #"open "Harbor""#, "go to lantern.example.org": #"open "Lantern""#, "open harbor.example.org": #"open "Harbor""#,
+                               "open the lantern website": #"open "https://lantern.example.org""#, "open lantern.example.org website": #"open "https://lantern.example.org""#,
+                               "open example.org": #"open "https://example.org""#, "open orchard website": #"open "https://orchard.example.org""#,
+                               "open zorbly website": #"@web find ["","zorbly"]"#] {
+            let found = try await agent.destination(said, Blood.plan(said))
+            precondition(found == wanted, "\(said) → \(found ?? "nothing")")
+        }
+        for said in ["open orchard", "open calendar and write hello", "open lantern.example.org/docs", "open that site", "go to sleep"] {
+            let found = try await agent.destination(said, Blood.plan(said))
+            precondition(found == nil, "\(said) → \(found!)")
+        }
+        precondition(asked.sorted() == ["orchard", "zorbly"])
+        // A bare name that is nothing on this Mac is a known site, or else a search.
+        for (name, wanted) in ["orchard": "open \"https://orchard.example.org\"", "zorbly": "@web find [\"\",\"zorbly\"]"] {
+            let plan = try await Planner.author("open \(name)", Scene(front: "Finder"), unknown: name, model: agent.model) { _ in }
+            precondition(plan == .run(wanted) || (name == "zorbly" && plan == .stuck), "\(name) → \(plan)")
+        }
+        print("Apps, web apps, sites and searches are told apart")
+    }
+
     static func automatic() async throws {
         var events = [String]()
         let agent = Agent(mode: .dryRun, target: nil) { events.append($0) }
@@ -199,7 +237,7 @@ import FreefallClient
         }
         _ = try await agent.run("Open Comet")
         _ = try await agent.run("Type No, I said open comet the browser.")
-        precondition(plans == 1 && modelCalls == 0 && events.last!.contains("type \"No, I said open comet the browser.\""))
+        precondition(plans == 0 && modelCalls == 0 && events.last!.contains("type \"No, I said open comet the browser.\""))
         events.removeAll()
         _ = try await agent.workflow("Scroll down then open comment then press Command N\nPress Command F")
         precondition(modelCalls == 1 && events.filter { $0.hasPrefix("scroll ") }.count == 1)
@@ -262,10 +300,7 @@ import FreefallClient
             _ = try await agent.run("Open the paper plane then stop")
             fatalError("Assumed a website")
         } catch let error as Problem { precondition(error.message.contains("Telegram")) }
-        do {
-            _ = try await agent.run("Open UnknownApp")
-            fatalError("Assumed an unknown destination")
-        } catch let error as Problem { precondition(error.message.contains("UnknownApp")) }
+        try await places()
         precondition(launched.count == 2)
     }
 }

@@ -2,7 +2,7 @@
 
 Start with the [Skydive and HeyClicky task benchmark](BENCHMARK.md). Run `python3 tests/parity.py` after building. The checks below isolate individual components and costs.
 
-## Tern 0.5.2
+## Tern 0.5.3
 
 31 December 2026, M4 Pro, macOS 27.3.
 
@@ -11,7 +11,9 @@ Start with the [Skydive and HeyClicky task benchmark](BENCHMARK.md). Run `python
 | App on disk, including models | 61 MiB |
 | Compressed app | 51.8 MiB |
 | Idle physical footprint, floating controls visible | 31 MiB |
+| Highest peak seen while planning | 122 MiB |
 | Idle CPU | 0% |
+| “Open” an installed app or an address, planned | 0.1 s |
 
 **Planning from the screen.** `bash tests/scenes.sh <set>` gives the planner made-up and real app screens and checks the plan. Nothing is clicked. Median time is about 1.4 s.
 

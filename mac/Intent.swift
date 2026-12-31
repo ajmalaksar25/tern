@@ -18,6 +18,27 @@ struct IntentModel {
 
     var write: (String, [(name: String, use: String)]) async throws -> String = Planner.write
 
+    // The address of a site known by name. Nil for anything the model isn't sure is a site.
+    var site: (String) async throws -> URL? = { name in
+        let schema = try GenerationSchema(root: DynamicGenerationSchema(name: "Site", properties: [
+            .init(name: "known", schema: .init(name: "Known", anyOf: ["website", "not a website"])),
+            .init(name: "address", schema: .init(type: String.self))
+        ]), dependencies: [])
+        let rules = """
+            Someone said "open X" and no app on their computer is called X. Say whether X is a well-known website or online service, and give its main address without a path. Speech can misspell the name: "gogle" is google.com.
+            A part of a window, a document, a person or a made-up word is not a website. Leave its address empty.
+            "imdb" = website, imdb.com
+            "toolbar" = not a website
+            "mdn" = website, developer.mozilla.org
+            "blorptastic" = not a website
+            "letter to Sam" = not a website
+            """
+        let answer = try await LanguageModelSession(instructions: rules).respond(to: "\"\(name)\"", schema: schema, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 60)).content
+        guard try answer.value(String.self, forProperty: "known") == "website",
+              let host = Web.link(try answer.value(String.self, forProperty: "address"))?.host, await Web.exists(host) else { return nil }
+        return Web.link("https://" + host)
+    }
+
     // A choice that follows a few words about what is wanted, which is what lets
     // a small model connect "hang up" with "Leave call".
     var match: (String, String, [String]) async throws -> String = { rules, prompt, choices in

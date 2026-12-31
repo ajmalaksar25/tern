@@ -72,7 +72,14 @@ New entries show how a command started and what interrupted it. Detailed errors 
 
 For repeat errors, use **Settings → App name corrections**. Enter just the name Tern heard and the intended app. Save to add or replace a correction. Corrections stay on this Mac and apply to app launches. Dictation and raw command lines stay literal.
 
-Tern looks for an installed app first. If there is none, “open” and a name can open the website of that name in your browser. Tern checks only that the site exists, so a misheard name can lead to the wrong site. Preview shows the destination without opening it.
+“Open” uses what is already on your Mac:
+
+- **“Open Spotify”** opens the app if it is installed, even if the name was slightly misspelled.
+- **“Open Spotify website”** opens the site, even if the app is installed.
+- **“Open example.org”** opens that site’s web app if you installed one from a browser, or else the site.
+- **A name that is not on your Mac** opens the website if Tern is sure of its address, or else a web search for the name.
+
+**Preview actions** shows the destination without opening it.
 
 ## Workflows
 

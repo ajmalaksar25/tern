@@ -68,6 +68,21 @@ enum Web {
         (Bundle(url: app)?.infoDictionary?["NSUserActivityTypes"] as? [String])?.contains(NSUserActivityTypeBrowsingWeb) == true
     }
 
+    static func quoted(_ text: String) -> String { ((try? JSONEncoder().encode(text)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\"").replacingOccurrences(of: "\\/", with: "/") }
+    static func open(_ site: URL) -> String { "open " + quoted(site.absoluteString) }
+    static func look(_ words: String) -> String { "@web find [\"\",\(quoted(words))]" }
+
+    // Sites installed as apps, with the address each one starts at. Browsers note it in the app itself.
+    static func apps(_ installed: [URL] = Executor.installedApplications()) -> [(name: String, host: String)] {
+        installed.compactMap { app in
+            guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+                  let start = info["CrAppModeShortcutURL"] as? String ?? (info["Manifest"] as? [String: Any])?["start_url"] as? String,
+                  let host = URL(string: start)?.host else { return nil }
+            return (app.deletingPathExtension().lastPathComponent, bare(host))
+        }
+    }
+    static func bare(_ host: String) -> String { let h = host.lowercased(); return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h }
+
     // A site the model named, not the user, has to exist before Tern goes there.
     static func exists(_ host: String) async -> Bool {
         await withCheckedContinuation { done in
@@ -362,6 +377,29 @@ extension Agent {
             throw Problem("Page unverified in \(name). Check the destination before continuing.")
         }
         return "Sent to \(name) · page unverified"
+    }
+
+    // What is already on this Mac decides: an installed app, a site installed as an app,
+    // or else the site itself. The model is asked only for an address nobody gave.
+    func destination(_ goal: String, _ route: String) async throws -> String? {
+        let found = try Blood.destination(goal, model.names)
+        guard found.count == 2 else { return nil }
+        let name = found[1]
+        switch found[0] {
+        case "address":
+            if let app = Web.apps(model.applications()).first(where: { $0.host == name }) { return "open " + Web.quoted(app.name) }
+            return Web.link(name).map(Web.open)
+        case "app":
+            // The user's own corrections come first.
+            guard case .open(let known) = try? desk.parse(route), case let app = try Blood.installed(known, model.names), !app.isEmpty else { return "open " + Web.quoted(name) }
+            return "open " + Web.quoted(app)
+        default:
+            if let site = Web.link(name) { return Web.open(site) }
+            if let app = Web.apps(model.applications()).first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }), let site = Web.link("https://" + app.host) { return Web.open(site) }
+            guard canPlan else { return nil }
+            report("Looking up the address")
+            return try await model.site(name).map(Web.open) ?? Web.look(name)
+        }
     }
 
     // The pending head becomes a continuation. A retry must neither open a

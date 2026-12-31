@@ -121,17 +121,18 @@ extension Planner {
     // here knows any particular app.
     // `unknown`: a bare "open X" that is not an installed app. Unrelated
     // controls would only tempt the model into clicking something else.
-    static func author(_ goal: String, _ scene: Scene, unknown: Bool = false, model: IntentModel, report: (String) -> Void) async throws -> Plan {
+    static func author(_ goal: String, _ scene: Scene, unknown: String? = nil, model: IntentModel, report: (String) -> Void) async throws -> Plan {
         var scene = scene
         let said = scene.said
         // The controls in front mean nothing to a request about another app.
         let apps = try Blood.named(goal, model.names), elsewhere = !apps.isEmpty && !apps.contains(scene.front)
         let video = scene.video && !elsewhere
         let known = video && moment(goal, video: true) ? sight(goal).map { "findMoment\t\($0)" } : nil
-        let listed = elsewhere ? [] : Array(try Blood.rank(goal, scene.controls, only: unknown).prefix(120))
+        let listed = elsewhere ? [] : Array(try Blood.rank(goal, scene.controls, only: unknown != nil).prefix(120))
+        if let unknown, listed.isEmpty, let site = try await model.site(unknown) { return .run(Web.open(site)) }
         var prompt = "\(scene.said)\nApp in front: \(scene.front)"
             + (listed.isEmpty ? "" : "\nControls: " + listed.joined(separator: ", "))
-            + (scene.windows.isEmpty || unknown ? "" : "\nOther open windows: " + scene.windows.joined(separator: ", "))
+            + (scene.windows.isEmpty || unknown != nil ? "" : "\nOther open windows: " + scene.windows.joined(separator: ", "))
         for attempt in 0..<2 {
             let raw: String
             do { raw = if let known, attempt == 0 { known } else { try await model.write(prompt + "\nRequest: \(goal)", offered(goal, video: video)) } }
@@ -157,8 +158,9 @@ extension Planner {
                 missing = host
             }
             if let missing { body = "\(missing) does not exist." }
-            else if unknown, listed.isEmpty, body.contains("@name ") || body.contains("@look ") { body = "No listed control has that name." }
-            else if unknown, body.contains("@web find ") { body = "The user did not ask to search the web." }
+            else if unknown != nil, listed.isEmpty, body.contains("@name ") || body.contains("@look ") { body = "No listed control has that name." }
+            else if unknown != nil, body.contains("@web find ") { body = "The user did not ask to search the web." }
+            else if let unknown, body.caseInsensitiveCompare("open " + Web.quoted(unknown)) == .orderedSame { return .stuck }
             else if bound.hasPrefix("run") { return .run(try await settle(goal, body, listed, scene, model)) }
             if bound.hasPrefix("ask") { return .ask(body.isEmpty ? "What should I do?" : body) }
             report("Mac model · revising the plan · \(body)")
@@ -277,7 +279,7 @@ extension Planner {
 
 extension Agent {
     // Command lines for a request the grammar can't read by itself.
-    func author(_ goal: String, unknown: Bool = false) async throws -> String {
+    func author(_ goal: String, unknown: String? = nil) async throws -> String {
         report("Mac model · planning")
         async let open = Task.detached { OpenWindow.list() }.value
         _ = desk.observe()
@@ -303,11 +305,8 @@ extension Agent {
             memory.question = question
             throw Problem(question)
         case .stuck:
-            if unknown, case .open(let name) = try desk.parse(Blood.plan(goal)) {
-                memory.begin(goal, steps: [])
-                memory.question = "Which installed app did you mean by “\(name)”?"
-                throw Problem(memory.question)
-            }
+            // Nothing on this Mac goes by that name.
+            if let unknown { return Web.look(unknown) }
             // Nothing usable twice. One control may still do it. If not, work it out from the screen, a step at a time.
             if let line = try await pick(goal) { return line }
             return "@look " + String(decoding: try JSONEncoder().encode(goal), as: UTF8.self)

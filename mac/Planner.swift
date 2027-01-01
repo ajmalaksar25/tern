@@ -365,3 +365,14 @@ extension Agent {
         return try desk.targetLine("click", ids[0])
     }
 }
+
+extension Error {
+    // When macOS's own model service fails, its error is only a code.
+    var plain: String {
+        func broken(_ error: NSError) -> Bool {
+            error.domain.hasPrefix("ModelManagerServices") || error.underlyingErrors.contains { broken($0 as NSError) }
+        }
+        return broken(self as NSError)
+            ? "Apple’s model on this Mac isn’t answering. Try again in a minute, or restart your Mac if it keeps happening." : localizedDescription
+    }
+}

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 (cd engine && ../.deps/blood check && ../.deps/blood test && ../.deps/blood lint)
 python3 tests/neutral.py
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests python3 -m unittest -q test_parity
-codesign --verify --strict build/Tern.app
+codesign --verify --strict build/app.noindex/Tern.app
 slip=build/tern
 "$slip" doctor
 "$slip" dry-run 'Open TextEdit. Press Command, N. Type, Hi and then press Delete.' | grep -F 'type "Hi and then press Delete."'

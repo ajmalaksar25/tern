@@ -22,7 +22,9 @@ Apple silicon · macOS 26+ · macOS 27 SDK · Swift 6.4 · Cargo for upstream Ti
 git clone https://github.com/ajmalaksar25/tern.git
 cd tern
 ./build.sh
-open build/Tern.app
+mkdir -p ~/Applications
+ditto build/app.noindex/Tern.app ~/Applications/Tern.app
+open ~/Applications/Tern.app
 ```
 
 Rebuilding often? [Set up local signing](docs/GUIDE.md#keeping-permissions-across-builds) before the first build to keep a consistent app identity.

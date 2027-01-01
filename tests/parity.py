@@ -124,7 +124,7 @@ def run(cases):
     (dest / "catalog.md").write_bytes(CATALOG.read_bytes())
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.call(["git", "diff", "--quiet", "HEAD"], cwd=ROOT)
-    plist = ROOT / "build/Tern.app/Contents/Info.plist"
+    plist = ROOT / "build/app.noindex/Tern.app/Contents/Info.plist"
     version = plistlib.loads(plist.read_bytes())["CFBundleShortVersionString"] if plist.exists() else "missing"
     (dest / "run.txt").write_text(f"{now.isoformat()}\n{platform.platform()}\nTern {version}\n"
                                   f"{revision}{' (modified)' if dirty else ''}\n")

@@ -21,7 +21,7 @@ import Carbon
                 try await cli(args)
                 exit(0)
             } catch {
-                FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+                FileHandle.standardError.write(Data("\(error.plain)\n".utf8))
                 exit(1)
             }
         }
@@ -645,8 +645,8 @@ import Carbon
                 agent.memory.result = result
                 await self?.finish(id, agent.memory, output, false, agent.unverified)
             } catch {
-                agent.memory.result = Task.isCancelled ? "Interrupted by the user" : error.localizedDescription
-                await self?.finish(id, agent.memory, journal + error.localizedDescription, true)
+                agent.memory.result = Task.isCancelled ? "Interrupted by the user" : error.plain
+                await self?.finish(id, agent.memory, journal + error.plain, true)
             }
             return agent.memory
         }

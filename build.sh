@@ -4,7 +4,8 @@ cd "$(dirname "$0")"
 asr=${TINYASR_LIB:-.deps/asr/target/release/libtinyasr.a}
 export BLOOD_JOBS=1
 [ -f models/vad.onnx ] && [ -f models/smart_turn.mlmodelc/weights/weight.bin ] && [ -x .deps/blood ] && [ -f "$asr" ] || bash setup.sh
-app=build/Tern.app/Contents
+# Spotlight skips .noindex folders, so it only offers the installed Tern.
+app=build/app.noindex/Tern.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources"
 (cd engine && ../.deps/blood check && ../.deps/blood build slip --emit staticlib --opt s --emit-header ../build/engine.h -o ../build/libslip.a)
 if [ ! -f "$app/Resources/Tern.icns" ] || [ tools/Icon.swift -nt "$app/Resources/Tern.icns" ] || [ docs/brand/mark.svg -nt "$app/Resources/Tern.icns" ]; then
@@ -29,11 +30,11 @@ cp -R models/smart_turn.mlmodelc "$app/Resources/"
 cp models/SMART-TURN-LICENSE "$app/Resources/"
 cp .deps/LICENSE "$app/Resources/BLOOD-LICENSE"
 cp .deps/asr/LICENSE "$app/Resources/TINYASR-LICENSE"
-bash tools/sign.sh build/Tern.app
+bash tools/sign.sh build/app.noindex/Tern.app
 if [ -L build/slip ]; then unlink build/slip; fi
 cat > build/tern <<'LAUNCH'
 #!/bin/sh
-exec "$(dirname "$0")/Tern.app/Contents/MacOS/Tern" "$@"
+exec "$(dirname "$0")/app.noindex/Tern.app/Contents/MacOS/Tern" "$@"
 LAUNCH
 chmod +x build/tern
 ln -sf tern build/slip

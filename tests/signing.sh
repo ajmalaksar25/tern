@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for version in 101 102; do
   app="$work/Tern.app"
-  if [[ ! -d "$app" ]]; then ditto build/Tern.app "$app"; fi
+  if [[ ! -d "$app" ]]; then ditto build/app.noindex/Tern.app "$app"; fi
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
   bash tools/sign.sh "$app"
   codesign -dr - "$app" 2>&1 | grep 'designated =>' > "$work/$version.dr"

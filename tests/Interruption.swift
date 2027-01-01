@@ -31,6 +31,7 @@ import FreefallClient
         do { _ = try await job.value; fatalError("Completed cancelled job") } catch is CancellationError {}
         precondition(actions.isEmpty)
         panels()
+        modelDown()
         try await permissions()
         try await sessions()
         try testBoard()
@@ -82,6 +83,13 @@ import FreefallClient
             precondition(asked.count == 1 && told == (appears ? ["Finder", nil] : []) && ContinuousClock.now - start < .seconds(limit), "\(name) \(ContinuousClock.now - start)")
         }
         print("macOS’s question about an app is asked once, waited for and never triggered by just looking")
+    }
+
+    static func modelDown() {
+        let cause = NSError(domain: "ModelManagerServices.ModelManagerError", code: 1013)
+        let filter = NSError(domain: "com.apple.SensitiveContentAnalysisML", code: 15, userInfo: [NSMultipleUnderlyingErrorsKey: [cause]])
+        precondition((NSError(domain: "FoundationModels.LanguageModelError", code: -1, userInfo: [NSMultipleUnderlyingErrorsKey: [filter]]) as Error).plain.hasPrefix("Apple’s model"))
+        precondition(Problem("No visible control").plain == "No visible control")
     }
 
     // A menu bar app's tooltip is not an open panel; its menu and its window under the menu bar are.

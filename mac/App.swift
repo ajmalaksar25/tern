@@ -124,10 +124,21 @@ import Carbon
         return p
     }()
     private var mic: Microphone?
+    private var recording: Recording?
+    private var recordings = CommandLibrary.recordings
     private var mode: InputMode { library.mode }
     private var worker: Task<SessionMemory, Never>?
     private var retiring: Task<SessionMemory, Never>?
     private var previous = ""
+    private var doing = ""              // what the HUD says about the task that is running
+    private var opening: (text: String, at: Date)? // a turn that only said where
+    private var cut = false             // whether the last task was stopped halfway
+    private var begun = false           // whether that task got as far as its own plan
+    private var acted = false           // whether that task has touched anything yet
+    private var waiting: [String] = []  // said with "and then" while a task was running
+    private var heard: [String] = []    // said while the model decides about the turn before
+    private var checking: Task<Void, Never>?
+    private var names = Names()
     private var turn = UUID()
     private var held = false
     private var monitoring = false
@@ -182,24 +193,7 @@ import Carbon
         add("Quit Tern", #selector(NSApplication.terminate(_:))).target = NSApp
         // Reaching for the answer is not taking over.
         tap.agentBusy = { [weak self] in self?.worker != nil && self?.asking == nil }
-        tap.onDecision = { [weak self] decision, event in
-            let reason: CommandLibrary.Interruption = switch event.kind {
-            case .mouseMove, .mouseDrag: .pointer
-            case .scroll: .scroll
-            case .mouseDown, .mouseUp: .click
-            case .keyDown, .keyUp, .flagsChanged: .keyboard
-            }
-            if decision == .interrupt && event.kind == .flagsChanged {
-                if event.flags == 0 { return }
-                // Carbon delivers the live toggle after its modifiers.
-                if let self, self.live {
-                    self.interrupt(reason)
-                    self.hud.update(.listening, "Listening", live: true)
-                    return
-                }
-            }
-            self?.pauseInput(reason)
-        }
+        tap.onDecision = { [weak self] in self?.tookOver($0, $1) }
         tap.onEscape = { [weak self] in
             if self?.asking != nil { self?.answer(false); return }
             self?.interrupt(.escape)
@@ -249,6 +243,25 @@ import Carbon
         hud.update(.idle)
         // Without these two nothing works yet.
         library.show(AXPermission.trusted && MicStreamer.permission != .notDetermined ? "Home" : "Permissions")
+    }
+
+    // The user's own hands on the mouse or the keys.
+    private func tookOver(_ decision: InputArbiter.Decision, _ event: ObservedInput) {
+        let reason: CommandLibrary.Interruption = switch event.kind {
+        case .mouseMove, .mouseDrag: .pointer
+        case .scroll: .scroll
+        case .mouseDown, .mouseUp: .click
+        case .keyDown, .keyUp, .flagsChanged: .keyboard
+        }
+        guard decision == .interrupt else { pauseInput(reason); return }
+        // Carbon delivers the live toggle after its modifiers, which do nothing by themselves.
+        if event.kind == .flagsChanged && (event.flags == 0 || live) { return }
+        // Until Tern has touched anything there is nothing to get in the way of.
+        if !acted && (reason == .pointer || reason == .scroll) { return }
+        guard live else { pauseInput(reason); return }
+        // Taking over ends the task, not the conversation.
+        interrupt(reason)
+        hud.update(.result, "Stopped. It’s yours", "Live · Say Continue to carry on", live: true)
     }
 
     @objc private func trackFocus(_ notification: Notification) {
@@ -310,11 +323,12 @@ import Carbon
     private func setStatus(_ phase: VoiceHUD.Phase, _ live: Bool) {
         let label: String
         let symbol: String
+        let on = recording != nil ? "Tern Recording" : "Tern Live"
         switch phase {
-        case .listening: label = live ? "Tern Live" : "Tern Mic"; symbol = "waveform"
+        case .listening: label = live || recording != nil ? on : "Tern Mic"; symbol = "waveform"
         case .working: label = "Tern"; symbol = "ellipsis.circle.fill"
-        case .failure: label = live ? "Tern Live" : "Tern"; symbol = "exclamationmark.circle"
-        default: label = live ? "Tern Live" : "Tern"; symbol = live ? "waveform" : "bird.fill"
+        case .failure: label = live ? on : "Tern"; symbol = "exclamationmark.circle"
+        default: label = live ? on : "Tern"; symbol = live ? "waveform" : "bird.fill"
         }
         item.button?.title = label
         item.button?.image = symbol == "bird.fill" && menuMark != nil
@@ -405,7 +419,7 @@ import Carbon
             mic?.stop(cancel: true) { _ in }
             mic = nil
         }
-        guard MicStreamer.permission == .authorized else {
+        guard Microphone.source != nil || MicStreamer.permission == .authorized else {
             guard MicStreamer.permission == .notDetermined else {
                 if asking == nil { failure("Tern can’t use the microphone. Choose Permissions in Tern’s menu to change that.") }
                 return
@@ -430,8 +444,17 @@ import Carbon
         let next: ((String) -> Void)? = continuous ? { text in
             deliver { $0.spoken(text) }
         } : nil
+        let known = knownNames()
+        recording = nil
+        if library.records {
+            do { recording = try Recording(in: recordings) } catch { show(error.localizedDescription) }
+        }
         do {
-            mic = try Microphone(accurate: library.accurate, level: { level in
+            mic = try Microphone(accurate: library.accurate, names: {
+                let names = known()
+                deliver { $0.names = names }
+                return names.spoken
+            }, recording: recording, level: { level in
                 deliver { c in
                     if c.hud.phase == .listening {
                         c.hud.levels.removeFirst()
@@ -441,7 +464,8 @@ import Carbon
             }, partial: { text in
                 deliver { c in
                     guard c.mic != nil, !(c.live && c.asking != nil) else { return }
-                    if c.live { c.interrupt() }
+                    // Only a stop can't wait for the end of the sentence.
+                    if c.live, Blood.urgent(text) { c.interrupt(.stopped) }
                     c.hud.update(.listening, text, live: c.live)
                 }
             }, turn: next, failure: { error in
@@ -453,6 +477,15 @@ import Carbon
             show(live ? "Live mode" : "Listening")
             if live { showQuestion() }
         } catch { stop(); failure(error.localizedDescription) }
+    }
+
+    // Read anew for each session, away from the main thread.
+    private func knownNames() -> () -> Names {
+        let aliases = library.aliases, terms = library.terms
+        return {
+            Names(aliases: aliases, terms: terms, installed: Executor.installedApplications(),
+                  running: NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName))
+        }
     }
 
     private func talk(_ down: Bool) {
@@ -476,7 +509,7 @@ import Carbon
     private func failure(_ text: String) {
         lastOutput = text
         show(text)
-        let remaining = memory.pending.count + memory.workflowTail.count
+        let remaining = memory.pending.count + memory.workflowTail.count + waiting.count
         hud.update(.failure, text, remaining > 0 ? "\(remaining) unfinished · Say Continue to retry" : "Click to see details", live: live)
     }
 
@@ -542,6 +575,7 @@ import Carbon
     }
 
     private func spoken(_ text: String) {
+        recording?.note("heard", text)
         if asking != nil {
             switch try? Blood.verdict(text) {
             case "yes": answer(true); return
@@ -551,13 +585,53 @@ import Carbon
             }
         }
         // Stop always wins, even if a personal term overlaps it.
-        execute(text, source: .voice)
+        guard live, (try? Blood.session(text)) != "@stop" else { execute(text, source: .voice); return }
+        if checking != nil { heard.append(text); return }
+        let manner = (try? Blood.manner(text)) ?? "new", idle = worker == nil
+        if manner == "noise", !idle || memory.question.isEmpty { settle(); return }
+        // "And then in Safari", a breath, "open a new tab".
+        if manner == "where", memory.question.isEmpty { opening = (text, Date()); settle(); return }
+        if let start = opening {
+            opening = nil
+            if manner != "hold", Date().timeIntervalSince(start.at) < 8 {
+                spoken(start.text.trimmingCharacters(in: .punctuationCharacters) + ", " + text)
+                return
+            }
+        }
+        if manner == "hold" {
+            interrupt(.stopped)
+            memory.question = ""
+            settle()
+            return
+        }
+        if idle { execute(text, source: .voice); return }
+        if manner == "more" { waiting.append(text); settle(); return }
+        if library.directOnly || Blood.asks(text) || (try? Blood.plan(text))?.isEmpty == false { execute(text, source: .voice); return }
+        // Talk in the room must not stop the work, so find out who it is for first.
+        let id = listeningID
+        checking = Task { [weak self] in
+            let meant = (try? await IntentModel().meant(text)) ?? true
+            guard let self, self.listeningID == id, !Task.isCancelled else { return }
+            self.checking = nil
+            if meant { self.execute(text, source: .voice, meant: true) } else { self.settle() }
+            let rest = self.heard
+            self.heard = []
+            rest.forEach(self.spoken)
+        }
     }
 
-    private func execute(_ request: String, source: CommandLibrary.Source, workflow: Bool = false) {
+    // Back to what was going on before something was said.
+    private func settle() {
+        if worker == nil { hud.update(.listening, "Listening", live: live) }
+        else { hud.update(.working, doing, waiting.isEmpty ? mode.rawValue : "Then: \(waiting.joined(separator: " · "))", live: live) }
+    }
+
+    private func execute(_ request: String, source: CommandLibrary.Source, workflow: Bool = false, meant: Bool = false, following: Bool = false) {
         let spoken = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !spoken.isEmpty else { return }
         interrupt()
+        let route = workflow ? "" : (try? Blood.plan(spoken)) ?? ""
+        if !following && route != "@continue" { waiting = [] }
         let voice = source == .voice
         library.begin(spoken, source: source, workflow: workflow)
         func fail(_ message: String) {
@@ -581,6 +655,7 @@ import Carbon
             return
         }
         var body = voice ? library.vocabulary.apply(spoken) : spoken
+        if voice { body = (try? Blood.tuned(body, names.sites)) ?? body }
         var multi = workflow
         if directive.hasPrefix("@workflow ") {
             let name = String(directive.dropFirst("@workflow ".count)).trimmingCharacters(in: .punctuationCharacters)
@@ -590,14 +665,23 @@ import Carbon
             }
             body = saved
             multi = true
-        } else if !workflow && (try? Blood.plan(spoken)) == "@again" && !previous.isEmpty {
-            body = previous
-            multi = lastWorkflow
+        } else if route == "@again" && !previous.isEmpty {
+            // What a failed attempt already did is not done twice.
+            let unfinished = memory.goal == previous && !(memory.pending.isEmpty && memory.workflowTail.isEmpty)
+            body = unfinished ? "Continue" : previous
+            multi = !unfinished && lastWorkflow
+        } else if route == "@continue", memory.pending.isEmpty, memory.workflowTail.isEmpty {
+            // Stopped before its first step, so it starts over.
+            if cut, !begun || memory.performed.isEmpty { (body, multi) = (previous, lastWorkflow) }
+            else if !waiting.isEmpty { body = waiting.removeFirst() }
         }
         library.resolve(body, workflow: multi)
         let text = body, steps = multi
         let id = UUID()
         turn = id
+        doing = text
+        begun = false
+        acted = false
         monitor()
         show(text)
         hud.update(.working, text, mode.rawValue, live: live)
@@ -624,16 +708,19 @@ import Carbon
                 DispatchQueue.main.async {
                     guard let self, self.turn == id, self.worker != nil else { return }
                     self.memory = state
+                    self.begun = true
                 }
             }
             agent.listening = handsFree
+            agent.meant = meant || following
             if handsFree { agent.desk.say = { Voice.shared.say($0) } }
             agent.desk.confirm = { [weak self] what, detail, app in await self?.ask(id, what, detail, app) ?? false }
             agent.desk.onAccess = { [weak self] app in await self?.access(id, app, text) }
             agent.desk.onAction = { [weak self] action, point in
                 DispatchQueue.main.async {
                     guard let self, self.turn == id, self.worker != nil else { return }
-                    let left = self.memory.pending.count + self.memory.workflowTail.count
+                    self.acted = true
+                    let left = self.memory.pending.count + self.memory.workflowTail.count + self.waiting.count
                     self.hud.update(.working, action, left > 1 ? "\(left) steps left · \(text)" : text, live: handsFree)
                     if let point { self.hud.point(point) }
                 }
@@ -643,7 +730,7 @@ import Carbon
                 let result = steps ? try await agent.workflow(text) : try await agent.run(text)
                 let output = journal
                 agent.memory.result = result
-                await self?.finish(id, agent.memory, output, false, agent.unverified)
+                await self?.finish(id, agent.memory, output, false, agent.unverified, learned: agent.learned)
             } catch {
                 agent.memory.result = Task.isCancelled ? "Interrupted by the user" : error.plain
                 await self?.finish(id, agent.memory, journal + error.plain, true)
@@ -652,36 +739,51 @@ import Carbon
         }
     }
 
-    private func finish(_ id: UUID, _ state: SessionMemory, _ output: String, _ failed: Bool, _ unverified: Bool = false) {
+    private func finish(_ id: UUID, _ state: SessionMemory, _ output: String, _ failed: Bool, _ unverified: Bool = false, learned: String? = nil) {
         guard turn == id else { return }
         worker = nil
+        cut = false
         if !failed, state.result == Agent.ignored {
             let result = memory.result
             memory = state
             memory.result = result
             library.discard()
-            hud.update(.listening, "Listening", live: live)
+            settle()
+            goOn()
             return
         }
         memory = state
+        if let learned { library.remember(learned) }
         let result = state.result
         if !live && !Ink.shared.active { stopMonitoring() }
         let outcome = failed ? (state.question.isEmpty ? "Failed" : "Needs clarification") : result == "Stopped" ? "Stopped" : mode == .dryRun ? "Previewed" : unverified ? "Sent" : "Completed"
         guard let entry = library.complete(outcome, failure: failed ? result : nil) else { return }
         let current = entry.text
-        if !failed && result != "Stopped", let route = try? Blood.plan(current), route != "@again", route != "@continue" {
-            previous = current
-            lastWorkflow = entry.workflow == true
-        }
+        if result != "Stopped" { remember(entry) }
         if failed {
             failure(result)
-            if live, !state.question.isEmpty { Voice.shared.say(state.question) }
+            // Nobody has to be looking at the screen in live mode.
+            if live, mode != .dryRun { Voice.shared.say(state.question.isEmpty ? String(result.prefix { $0 != "\n" }) : state.question) }
         }
         else {
             show(live ? "Live mode" : outcome)
             hud.update(.result, result.isEmpty ? outcome : result, live ? "Live · Listening for your next request" : current, live: live)
         }
         lastOutput = output.isEmpty ? result : output
+        recording?.note(failed ? "failed" : "did", lastOutput)
+        if !failed && result != "Stopped" { goOn() }
+    }
+
+    // What was asked for in the meantime.
+    private func goOn() {
+        if !waiting.isEmpty { execute(waiting.removeFirst(), source: .voice, following: true) }
+    }
+
+    // "Try again" means the last thing asked for, whether or not it worked.
+    private func remember(_ entry: CommandLibrary.Entry) {
+        guard let route = try? Blood.plan(entry.text), route != "@again", route != "@continue" else { return }
+        previous = entry.text
+        lastWorkflow = entry.workflow == true
     }
 
     private func stopMonitoring() {
@@ -697,12 +799,14 @@ import Carbon
         turn = UUID()
         retiring = task
         memory.result = "Interrupted by the user"
+        recording?.note("stopped", reason.rawValue)
+        cut = true
         task.cancel()
         let question = asking
         asking = nil
         question?.reply?.resume(returning: false)
         worker = nil
-        library.complete("Stopped", interruption: reason)
+        if let entry = library.complete("Stopped", interruption: reason) { remember(entry) }
         hud.clearCursor()
     }
 
@@ -711,13 +815,19 @@ import Carbon
         retiring = nil
         memory = SessionMemory()
         previous = ""
+        cut = false
+        waiting = []
         lastWorkflow = false
     }
 
     private func pauseInput(_ reason: CommandLibrary.Interruption = .replaced) {
         stopMonitoring()
         interrupt(reason)
+        recording = nil
         listeningID = UUID()
+        checking?.cancel()
+        checking = nil
+        heard = []; opening = nil
         input.window?.orderOut(nil)
         held = false
         live = false

@@ -179,6 +179,34 @@ enum Blood {
         return try read { slip_verdict(bytes, bytes.count, $0, $1) }
     }
 
+    // What a hands-free turn means for the work going on: noise, hold, more or new.
+    static func manner(_ text: String) throws -> String {
+        let bytes = Array(text.utf8)
+        return try read { slip_manner(bytes, bytes.count, $0, $1) }
+    }
+
+    static func urgent(_ text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        return slip_urgent(bytes, bytes.count)
+    }
+
+    static func asks(_ text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        return slip_asks(bytes, bytes.count)
+    }
+
+    // A name or address given again, as ["spelled" or "site", name].
+    static func amended(_ text: String, after before: String) throws -> [String] {
+        let t = Array(text.utf8), b = Array(before.utf8)
+        return try read { slip_amended(t, t.count, b, b.count, $0, $1) }.split(separator: "\t").map(String.init)
+    }
+
+    // The text with any address that only sounds like a known one put right.
+    static func tuned(_ text: String, _ sites: [String]) throws -> String {
+        let t = Array(text.utf8), s = Array(sites.joined(separator: "\n").utf8)
+        return try read { slip_tuned(t, t.count, s, s.count, $0, $1) }
+    }
+
     static func opposite(_ wanted: String, _ item: String) -> Bool {
         let a = Array(wanted.utf8), b = Array(item.utf8)
         return slip_opposite(a, a.count, b, b.count)
@@ -259,6 +287,8 @@ final class Agent {
     var model = IntentModel()
     private(set) var conversation = ""
     var listening = false
+    var meant = false       // already known to be said to Tern
+    var learned: String?    // an address the user spelled out
     init(mode: InputMode, target: String?, previous: String = "", report: @escaping (String) -> Void) {
         desk = Desktop(mode, target)
         self.report = report
@@ -353,9 +383,13 @@ final class Agent {
             return "Put back \(last.pairs.count) file names"
         }
         // Live mode hears conversation too. Only a request the grammar knows skips this.
-        if listening, !raw, canPlan, try await !addressed(goal, lines) { return Self.ignored }
+        let fix = raw || forcePlanner ? nil : try amended(goal)
+        if let fix { lines = fix }
+        // Settled steps need no second opinion.
+        let settled = raw || forcePlanner || fix != nil
+        if listening, !settled, !meant, canPlan, try await !addressed(goal, lines) { return Self.ignored }
         var verify = false
-        if !raw, canPlan, let marker = goal.range(of: ". done when ", options: .caseInsensitive),
+        if !raw, fix == nil, canPlan, let marker = goal.range(of: ". done when ", options: .caseInsensitive),
            !goal.contains("\n"), !lines.hasPrefix("type ") {
             // Plan only the request. The success condition is evidence to
             // observe, never an extra instruction to type or click.
@@ -372,20 +406,20 @@ final class Agent {
             }
         }
         // What "this" is has to be read off the screen before anything is planned.
-        if !raw, !forcePlanner, !verify, canPlan, !needsScreen(goal), try pointsAtScreen(lines) { lines = "" }
+        if !settled, !verify, canPlan, !needsScreen(goal), try pointsAtScreen(lines) { lines = "" }
         // "Go to the part where" sounds like opening something, until a video is in front.
-        if !raw, !forcePlanner, !verify, canPlan, !lines.isEmpty, Planner.moment(goal, video: true) {
+        if !settled, !verify, canPlan, !lines.isEmpty, Planner.moment(goal, video: true) {
             _ = try await desk.observe()
             if Planner.moment(goal, video: desk.video != nil) { lines = "" }
         }
         // One app, site or address is looked up, not planned.
-        if !raw, !forcePlanner, !verify, let found = try await destination(goal, lines) { lines = found }
+        if !settled, !verify, let found = try await destination(goal, lines) { lines = found }
         // "open my facebook" names no installed app. It may still be a website.
-        else if !raw, !forcePlanner, !verify, canPlan, !needsScreen(goal), try unknownApp(lines), case .open(let name) = try desk.parse(lines) {
+        else if !settled, !verify, canPlan, !needsScreen(goal), try unknownApp(lines), case .open(let name) = try desk.parse(lines) {
             // Under the name it is known by, after the user's own corrections.
             lines = try await author("open \(name)", unknown: name)
         }
-        else if !raw, (!forcePlanner || verify), canPlan, try Blood.turnPath(lines) == "plan" {
+        else if !raw, fix == nil, !forcePlanner || verify, canPlan, try needsPlan(lines) {
             if try await !selectPlan(goal, lines) {
                 guard !verify, !needsScreen(goal) else {
                     memory.begin(goal, steps: [])
@@ -401,6 +435,15 @@ final class Agent {
             }
         }
         if lines.isEmpty, !raw, !forcePlanner, canPlan, !needsScreen(goal) { lines = try await author(goal) }
+        if !raw { lines = try proper(lines) }
+        // Something that isn't here has to be reached first, which takes a plan.
+        var answer: String?
+        if !raw, lines.hasPrefix("@where "), desk.mode != .dryRun {
+            let what = try JSONDecoder().decode(String.self, from: Data(lines.dropFirst(7).utf8))
+            if let spot = try await locate(what, goal) { (lines, answer) = spot }
+            else if canPlan { lines = try await author(goal) }
+            else { throw Problem("I can’t see \(what) in this window.") }
+        }
         let correction = !raw && (lines.hasPrefix("@web correct ") || lines.hasPrefix("@web manual "))
         if correction, let head = memory.pending.first, head.hasPrefix("@web ") {
             memory.pending.replaceSubrange(0...0, with: lines.components(separatedBy: "\n"))
@@ -483,6 +526,14 @@ final class Agent {
             } else if step.hasPrefix("@search ") {
                 _ = try await desk.observe()
                 let id = try Blood.match("Search TextField", desk.screen.labels)
+                // No search field in sight. Every app that can search has one behind this key.
+                if id.isEmpty {
+                    let find = ["press cmd+f", "type \(step.dropFirst(8))"]
+                    steps.replaceSubrange(index...index, with: find)
+                    if memory.pending.first == step { memory.pending.replaceSubrange(0...0, with: find) }
+                    index -= 1
+                    continue
+                }
                 guard let field = Int(id) else { throw Problem("Could not identify a unique Search field") }
                 if desk.mode != .dryRun, desk.mode != .guide, let entry = desk.screen.entries[field],
                    let text = entry.ref.value, !text.isEmpty {
@@ -531,6 +582,11 @@ final class Agent {
             }
             if step == "press cmd+n", index + 1 < steps.count, ["type ", "@compose ", "@table "].contains(where: steps[index + 1].hasPrefix) { try await readyToWrite() }
             if command.isMutating { desk.screen = Screen() }
+        }
+        if let answer {
+            report(answer)
+            if listening { await desk.say(answer) }
+            return answer
         }
         return result
     }

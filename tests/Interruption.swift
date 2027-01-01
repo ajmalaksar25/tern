@@ -122,23 +122,26 @@ import FreefallClient
         precondition(Web.isAddress(role: "AXTextField", chrome: true, title: "Address and search bar", identifier: ""))
         precondition(!Web.isAddress(role: "AXTextField", chrome: false, title: "Address and search bar", identifier: ""))
         precondition(!Web.isAddress(role: "AXTextField", chrome: true, title: "Find", identifier: ""))
-        for failure in ["none", "focus", "wrong value", "cancel"] {
+        for failure in ["none", "completed", "focus", "wrong value", "cancel"] {
             var focused = true, typed = "", sent: [String] = []
             let bar = AddressBar(targeted: { focused }, read: { typed }, send: { command in
                 switch command {
                 case .type(let value):
                     sent.append(value)
-                    typed = failure == "wrong value" ? "wrong" : value
+                    typed = failure == "wrong value" ? "wrong" : failure == "completed" ? value + "/2024" : value
                     if failure == "focus" { focused = false }
                     if failure == "cancel" { withUnsafeCurrentTask { $0?.cancel() } }
-                case .press(let keys): sent.append(keys.joined(separator: "+"))
+                case .press(let keys):
+                    sent.append(keys.joined(separator: "+"))
+                    if keys == ["delete"] { typed = url.absoluteString }
                 default: fatalError("Unexpected action")
                 }
             })
             let task = Task { try await bar.visit(url) }
-            do { try await task.value; precondition(failure == "none") }
-            catch { precondition(failure != "none") }
-            precondition(sent == ["cmd+l", url.absoluteString] + (failure == "none" ? ["return"] : []))
+            let works = ["none", "completed"].contains(failure)
+            do { try await task.value; precondition(works) }
+            catch { precondition(!works) }
+            precondition(sent == ["cmd+l", url.absoluteString] + (failure == "completed" ? ["delete"] : []) + (works ? ["return"] : []))
         }
         var events = [String]()
         let agent = Agent(mode: .dryRun, target: nil) { events.append($0) }
@@ -208,6 +211,10 @@ import FreefallClient
         for other in ["http://example.org/Case","https://example.org:9443/Case","https://example.org/case","https://example.org/Case?x=1"] {
             precondition(!Web.matches(URL(string: other)!, url))
         }
+        let site = URL(string: "https://example.org")!
+        for (other, same) in ["https://www.example.org/home": true, "https://start.example.org/?a=1": true, "http://example.org/x": false, "https://notexample.org/": false] {
+            precondition(Web.matches(URL(string: other)!, site) == same, other)
+        }
         print("Tab correction, topic change, saved workflow recovery and exact destinations passed")
         print("Browser focus, address verification, preview isolation, session correction and continuation passed")
     }
@@ -271,6 +278,7 @@ import FreefallClient
         for (said, wanted) in ["Open calendar.": #"open "Calendar""#, "open my calender": #"open "Calendar""#,
                                "open lantern": #"open "Calendar""#, "open harbor": #"open "Harbor""#, "go to lantern.example.org": #"open "Lantern""#, "open harbor.example.org": #"open "Harbor""#,
                                "open the lantern website": #"open "https://lantern.example.org""#, "open lantern.example.org website": #"open "https://lantern.example.org""#,
+                               "No, I want you to come back to harbor.": #"open "Harbor""#, "open kallendur": #"open "Calendar""#,
                                "open example.org": #"open "https://example.org""#, "open orchard website": #"open "https://orchard.example.org""#,
                                "open zorbly website": #"@web find ["","zorbly"]"#] {
             let found = try await agent.destination(said, Blood.plan(said))
@@ -286,6 +294,16 @@ import FreefallClient
             let plan = try await Planner.author("open \(name)", Scene(front: "Finder"), unknown: name, model: agent.model) { _ in }
             precondition(plan == .run(wanted) || (name == "zorbly" && plan == .stuck), "\(name) → \(plan)")
         }
+        // A name given again corrects the last one.
+        agent.memory.web = WebIntent(browser: "Lantern", url: URL(string: "https://sorva.example.org"))
+        for (said, wanted) in ["Z-O-R-V-A.in": "@web current [\"Lantern\",\"zorva.in\"]", "No, it's zorva.in": "@web current [\"Lantern\",\"zorva.in\"]", "harbor.example.org": "open \"Harbor\"", "Scroll down": nil, "Okay": nil] {
+            let fixed = try agent.amended(said)
+            precondition(fixed == wanted, "\(said) → \(fixed ?? "nothing")")
+        }
+        precondition(agent.learned == "zorva.in")
+        let window = CGRect(x: 0, y: 0, width: 900, height: 600)
+        precondition(Agent.place(CGRect(x: 800, y: 20, width: 60, height: 20), in: window) == "at the top right"
+            && Agent.place(CGRect(x: 420, y: 290, width: 60, height: 20), in: window) == "in the middle")
         print("Apps, web apps, sites and searches are told apart")
     }
 

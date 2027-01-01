@@ -17,6 +17,7 @@ extension MenuController {
         defer { UserDefaults.standard.removePersistentDomain(forName: ControllerChecks.suite) }
         let defaults = UserDefaults(suiteName: ControllerChecks.suite)!
         defaults.set(true, forKey: "keepHistory")
+        if CommandLine.arguments.contains("conversation") { try await conversation(defaults); return }
         let menu = MenuController()
         menu.liveMenu = NSMenuItem()
         menu.library.mode = .dryRun
@@ -91,6 +92,7 @@ extension MenuController {
             precondition(live.memory.browser == nil)
             defaults.removeObject(forKey: AppNames.preference)
         }
+        try await conversation(defaults)
         // Send, delete and pay wait for an answer. Reaching for it must not cancel the task.
         menu.hud.answer = { menu.answer($0) }
         menu.tap.onDecision = { _, _ in menu.pauseInput(.pointer) }
@@ -163,7 +165,7 @@ extension MenuController {
             }
             print("Every part of a compound request reached the plan")
             let spelled = await replay("Open Safari, go to a new tab and open noise.org spelled S-A-M-P-L-E.org.")
-            precondition(spelled.contains("Mac model · plan") && spelled.contains("Safari · New tab https://sample.org") && !spelled.contains("https://noise.org"), spelled)
+            precondition(spelled.contains("Safari · New tab https://sample.org") && !spelled.contains("https://noise.org"), spelled)
             menu.stop()
             // A fixed name could be on screen, for instance in an editor showing this file.
             let absent = "Q" + String((0..<9).map { _ in "bdfgklmprtvz".randomElement()! })
@@ -172,18 +174,87 @@ extension MenuController {
             menu.stop()
             if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.perplexity.comet") != nil {
                 let fresh = await replay("No, I said open comet the browser.")
-                precondition(fresh.contains("Mac model · plan · ") && fresh.contains("Would open Comet"), fresh)
+                precondition(fresh.contains("Would open Comet") && !fresh.contains("Mac model"), fresh)
                 menu.stop()
                 for phrase in ["Open comment.", "Open comment.", "No, I said open comet the browser."] {
                     let trace = await replay(phrase)
-                    precondition(trace.contains("Mac model · ") && trace.contains("Would open Comet"), trace)
+                    precondition(trace.contains("Would open Comet"), trace)
                 }
                 let next = await replay("Open a new tab")
                 precondition(next.contains("Comet · New tab"))
             }
+            // Talk in the room doesn't stop the work.
+            menu.live = true
+            menu.spoken("Open Calculator")
+            let task = menu.turn
+            menu.spoken("I think he closed it yesterday")
+            precondition(menu.turn == task)
+            while menu.worker != nil || menu.checking != nil { try await Task.sleep(for: .milliseconds(5)) }
+            precondition(menu.turn == task && menu.lastOutput.contains("Would open Calculator"), menu.lastOutput)
+            menu.live = false
             let literal = await replay("Type Open comment.")
             precondition(literal.contains("type \"Open comment.\"") && !literal.contains("Mac model"))
         }
         menu.stop()
+    }
+
+    // A hands-free session as people really talk: remarks, second thoughts, names misheard and names spelled out.
+    private static func conversation(_ defaults: UserDefaults) async throws {
+        let menu = MenuController()
+        menu.liveMenu = NSMenuItem()
+        menu.library.mode = .dryRun
+        menu.library.directOnly = true
+        menu.names = Names(terms: ["zorvaj": "zorvaj.in"])
+        menu.live = true
+        func settled() async { while menu.worker != nil || menu.checking != nil { try? await Task.sleep(for: .milliseconds(5)) } }
+        func count() throws -> Int { try defaults.data(forKey: "history").map { try JSONDecoder().decode([CommandLibrary.Entry].self, from: $0).count } ?? 0 }
+        for line in try String(contentsOfFile: "tests/sessions/hands-free.tsv", encoding: .utf8).components(separatedBy: "\n") where !line.hasPrefix("#") && !line.isEmpty {
+            let fields = line.components(separatedBy: "\t"), said = fields[0], wanted = fields[2]
+            menu.lastOutput = ""
+            let before = try count()
+            menu.spoken(said)
+            await settled()
+            precondition(wanted.isEmpty ? menu.lastOutput.isEmpty : wanted.components(separatedBy: " … ").allSatisfy(menu.lastOutput.contains), "\(said) → \(menu.lastOutput)")
+            let kept = try count() - before
+            precondition(kept == (wanted.isEmpty ? 0 : 1) && menu.live, said)
+        }
+        // An address that was spelled out is known from then on.
+        precondition(menu.knownNames()().sites.contains("keldra.in"))
+        // A breath after saying where.
+        menu.lastOutput = ""
+        menu.spoken("And then in Safari.")
+        precondition(menu.worker == nil && menu.lastOutput.isEmpty)
+        menu.spoken("Open a new tab.")
+        await settled()
+        precondition(menu.lastOutput.contains("Safari · New tab"), menu.lastOutput)
+        // Said while something is running.
+        menu.spoken("Open Calculator")
+        let task = menu.turn
+        menu.spoken("Okay, cool.")
+        menu.spoken("And then open TextEdit")
+        precondition(menu.turn == task && menu.waiting.count == 1 && menu.hud.phase == .working)
+        await settled()
+        precondition(menu.lastOutput.contains("Would open TextEdit") && menu.waiting.isEmpty, menu.lastOutput)
+        menu.spoken("Open Calculator")
+        menu.spoken("And then open TextEdit")
+        menu.spoken("Wait, wait.")
+        precondition(menu.worker == nil && menu.live)
+        menu.lastOutput = ""
+        menu.spoken("Continue")
+        await settled()
+        precondition(menu.lastOutput.contains("Would open TextEdit") && menu.knownNames()().spoken.isEmpty == false, menu.lastOutput)
+        // The mouse and keys stop a task that has begun to act, and live mode goes on.
+        func input(_ kind: ObservedInput.Kind, flags: UInt64? = nil) { menu.tookOver(.interrupt, ObservedInput(kind: kind, keyCode: nil, userData: 0, time: 0, x: 0, y: 0, flags: flags)) }
+        menu.spoken("Open Calculator")
+        input(.mouseMove); input(.scroll); input(.flagsChanged, flags: 1)
+        precondition(menu.worker != nil)
+        menu.acted = true
+        input(.mouseMove)
+        precondition(menu.worker == nil && menu.live)
+        menu.spoken("Open AbsentFixture")
+        await settled()
+        precondition(menu.hud.phase == .failure && menu.previous == "Open AbsentFixture")
+        menu.stop()
+        print("A hands-free session keeps its place through remarks, corrections, queued requests and takeovers")
     }
 }

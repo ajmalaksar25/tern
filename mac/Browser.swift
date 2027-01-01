@@ -40,8 +40,11 @@ enum Web {
     static func link(_ raw: String) -> URL? {
         let explicit = raw.lowercased().hasPrefix("https://") || raw.lowercased().hasPrefix("http://")
         guard explicit || raw.contains("."),
-              let url = try? OpenTarget.linkURL(explicit ? raw : "https://" + raw),
-              let host = url.host?.lowercased() else { return nil }
+              var parsed = (try? OpenTarget.linkURL(explicit ? raw : "https://" + raw)).flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }),
+              let host = parsed.host?.lowercased() else { return nil }
+        // Speech writes names with capitals.
+        parsed.host = host
+        guard let url = parsed.url else { return nil }
         if explicit { return url }
         let parts = host.components(separatedBy: ".")
         guard parts.count > 1, let suffix = parts.last, webSuffixes.contains(suffix),
@@ -117,6 +120,9 @@ enum Web {
            let words = b.queryItems?.first(where: { $0.name == "q" })?.value {
             return a.queryItems?.first(where: { $0.name == "q" })?.value?.replacingOccurrences(of: "+", with: " ") == words
         }
+        // Asked for by name alone, a site may send you to its www or its start page.
+        if ["", "/"].contains(b.percentEncodedPath), b.query == nil, b.fragment == nil, b.port == nil, a.port == nil, a.scheme?.lowercased() == "https",
+           let here = a.host.map(bare), let site = b.host.map(bare), here == site || here.hasSuffix("." + site) { return true }
         return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased()
             && a.port == b.port && a.user == b.user && a.password == b.password
             && (a.percentEncodedPath.isEmpty ? "/" : a.percentEncodedPath) == (b.percentEncodedPath.isEmpty ? "/" : b.percentEncodedPath)
@@ -127,6 +133,28 @@ enum Web {
         guard chrome == true, ["AXTextField","AXComboBox","AXSearchField"].contains(role) else { return false }
         return ["web_browser_address_and_search_field","urlbar-input","addressfield"].contains(identifier.lowercased())
             || ["address and search bar","search or enter address","smart search field","address bar","search or enter website name","search or enter web address","search or enter url"].contains(title.lowercased())
+    }
+}
+
+// What the user is likely to name: their apps, the sites they use and their own words.
+struct Names {
+    private(set) var sites = [String]()
+    private(set) var spoken = ""
+
+    // Browser history would know more sites, but it is private and stays unread.
+    init(aliases: [String: String] = [:], terms: [String: String] = [:], installed: [URL] = [], running: [String] = []) {
+        let words = terms.values.filter { Web.link($0) == nil }.sorted()
+        sites = Set(terms.values.compactMap { Web.link($0)?.host }.map(Web.bare) + Web.apps(installed).map(\.host)).sorted()
+        let apps = installed.filter { !$0.path.hasPrefix("/System/") }.map { $0.deletingPathExtension().lastPathComponent }.sorted()
+        // The recognizer keeps the first few, so the surest come first.
+        var seen = Set<String>(), list = [String]()
+        func add(_ name: String) { if seen.insert(name.lowercased()).inserted { list.append(name) } }
+        (aliases.values.sorted() + sites.map { String($0.prefix { $0 != "." }) } + running).forEach(add)
+        for i in 0..<max(words.count, apps.count) {
+            if i < words.count { add(words[i]) }
+            if i < apps.count { add(apps[i]) }
+        }
+        spoken = list.joined(separator: " - ")
     }
 }
 
@@ -164,6 +192,11 @@ struct AddressBar {
         guard read() != nil else { throw Problem("Couldn’t identify the address bar. No text entered.") }
         try await send(.type(text: url.absoluteString))
         try check()
+        // The browser may have completed the address from its history. The rest is selected.
+        if let value = read(), value != url.absoluteString, value.hasPrefix(url.absoluteString) {
+            try await send(.press(keys: ["delete"]))
+            try check()
+        }
         guard read() == url.absoluteString else { throw Problem("Address not confirmed. Return wasn’t sent.") }
         try check()
         try await send(.press(keys: ["return"]))
@@ -194,6 +227,10 @@ extension Desktop {
 private struct BrowserWindow {
     let app: NSRunningApplication
     var root: AXNode { AXNode.application(pid: app.processIdentifier) }
+    static func front(_ bundle: String) -> BrowserWindow? {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == bundle, Access.allowed(app.processIdentifier) else { return nil }
+        return BrowserWindow(app: app)
+    }
     var window: AXNode? {
         if let value = root.attr(kAXFocusedWindowAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() {
             return AXNode(value as! AXUIElement)
@@ -283,7 +320,7 @@ extension Agent {
         }
         let description = "\(name) · \(op.action == "find" ? "Search" : op.action == "new" ? "New tab" : op.action == "visit" ? "Open" : "Existing tab") \(intent.url?.absoluteString ?? "")"
         if desk.mode == .dryRun { return "Would use \(description)" }
-        let new = op.action == "new"
+        let new = op.action == "new", earlier = BrowserWindow.front(bundle)?.document
         if ["visit", "find"].contains(op.action), let url = intent.url {
             executor.openedApp = target
             _ = try await desk.perform(.open(target: url.absoluteString))
@@ -369,11 +406,18 @@ extension Agent {
             checkpoint(submitted: true)
         }
         let wait = ContinuousClock.now + .seconds(2)
+        var arrived: (at: String, since: ContinuousClock.Instant)?
         repeat {
             try Task.checkCancellation()
             guard targeted() else { break }
-            if let document = page.document, let final = URL(string: document),
-               Web.matches(final, url) { return description }
+            if let document = page.document, let final = URL(string: document) {
+                if Web.matches(final, url) { return description }
+                // Many sites send you on to another address. A new page that stays is where it leads.
+                if document != earlier, let host = final.host, ["http", "https"].contains(final.scheme) {
+                    if arrived?.at != document { arrived = (document, .now) }
+                    else if let arrived, ContinuousClock.now - arrived.since > .milliseconds(600) { return "\(description) → \(host)" }
+                }
+            }
             try await Task.sleep(for: .milliseconds(100))
         } while ContinuousClock.now < wait
         unverified = true
@@ -386,17 +430,22 @@ extension Agent {
     // What is already on this Mac decides: an installed app, a site installed as an app,
     // or else the site itself. The model is asked only for an address nobody gave.
     func destination(_ goal: String, _ route: String) async throws -> String? {
-        let found = try Blood.destination(goal, model.names)
-        guard found.count == 2 else { return nil }
+        let apps = model.names, known = Set(apps.map { $0.lowercased() })
+        // The user's own names for apps count as names too.
+        let found = try Blood.destination(goal, apps + desk.aliases.keys.filter { !known.contains($0.lowercased()) }.sorted())
+        guard found.count > 1 else { return nil }
         let name = found[1]
         switch found[0] {
         case "address":
+            if let browser = ownTab(for: name), Web.link(name) != nil { return "@web current [\(Web.quoted(browser)),\(Web.quoted(name))]" }
             if let app = Web.apps(model.applications()).first(where: { $0.host == name }) { return "open " + Web.quoted(app.name) }
             return Web.link(name).map(Web.open)
         case "app":
             // The user's own corrections come first.
-            guard case .open(let known) = try? desk.parse(route), case let app = try Blood.installed(known, model.names), !app.isEmpty else { return "open " + Web.quoted(name) }
+            guard case .open(let known) = try? desk.parse(route), case let app = try Blood.installed(known, apps), !app.isEmpty else { return "open " + Web.quoted(AppNames.resolve(name, aliases: desk.aliases)) }
             return "open " + Web.quoted(app)
+        case "like":
+            return onScreen(found[2]) ? nil : "open " + Web.quoted(AppNames.resolve(name, aliases: desk.aliases))
         default:
             if let site = Web.link(name) { return Web.open(site) }
             if let app = Web.apps(model.applications()).first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }), let site = Web.link("https://" + app.host) { return Web.open(site) }
@@ -404,6 +453,30 @@ extension Agent {
             report("Looking up the address")
             return try await model.site(name).map(Web.open) ?? Web.look(name)
         }
+    }
+
+    // The tab Tern just opened empty, or for this same site, while it is still in front.
+    private func ownTab(for site: String) -> String? {
+        guard let web = memory.web, web.url?.host.map(Web.bare) == site || (web.url == nil && memory.performed.last?.hasPrefix("@web new ") == true) else { return nil }
+        if desk.mode == .dryRun { return web.browser }
+        guard let app = NSWorkspace.shared.frontmostApplication, app.localizedName == web.browser || app.bundleURL?.deletingPathExtension().lastPathComponent == web.browser,
+              Access.allowed(app.processIdentifier), let tab = web.tab, let now = BrowserWindow(app: app).selected, CFEqual(tab.element, now.element) else { return nil }
+        return web.browser
+    }
+
+    // A turn that only gives a name again, such as "Z-O-R-V-A.in", puts the last one right.
+    func amended(_ text: String) throws -> String? {
+        let fix = try Blood.amended(text, after: memory.web?.url?.host ?? "")
+        guard fix.count == 2 else { return nil }
+        let name = fix[1]
+        if let site = Web.link(name), let host = site.host {
+            if fix[0] == "spelled" { learned = name }
+            if site.path.count < 2, let app = Web.apps(model.applications()).first(where: { $0.host == Web.bare(host) }) { return "open " + Web.quoted(app.name) }
+            return memory.web.map { "@web current [\(Web.quoted($0.browser)),\(Web.quoted(name))]" } ?? Web.open(site)
+        }
+        guard fix[0] == "spelled", (memory.performed + memory.pending).last?.hasPrefix("open ") == true else { return nil }
+        let app = try Blood.installed(name, model.names)
+        return "open " + Web.quoted(app.isEmpty ? name : app)
     }
 
     // The pending head becomes a continuation. A retry must neither open a

@@ -2,14 +2,20 @@ namespace slip
 
 // The host supplies the model and live UI. Blood owns the choice of planning
 // path and binds a selected plan to the original operands.
+// Said in full and understood in full. A model could only slow these down.
+priv fn definite(line: str) -> bool {
+    for prefix in ["type ", "press ", "scroll ", "click ", "double ", "@stop", "@again", "@continue", "@read", "@answer ", "@where ", "@web ", "@board ", "@folder ", "@reference ", "@current ", "@ordinal "] {
+        if line.starts_with(prefix) { return true }
+    }
+    false
+}
+
 priv fn turn_path(route: str) -> str {
     if route.is_empty() { return "observe" }
-    if !route.contains("\n") {
-        for prefix in ["type ", "press ", "@stop", "@again", "@continue", "@read"] {
-            if route.starts_with(prefix) { return "immediate" }
-        }
-    }
-    "plan"
+    // "Find the invoice" may mean more than looking for the word.
+    if route.starts_with("press cmd+f\ntype ") || route.contains("\npress cmd+f\ntype ") { return "plan" }
+    for line in route.lines() { if !definite(line) { return "plan" } }
+    "immediate"
 }
 
 @export("slip_turn_path")

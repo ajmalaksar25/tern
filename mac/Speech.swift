@@ -2,8 +2,9 @@ import AVFoundation
 import Foundation
 
 final class SpeechModel {
-    let handle: OpaquePointer
+    let handle: OpaquePointer, root: URL
     init(root: URL = Bundle.main.resourceURL!) throws {
+        self.root = root
         var error = [CChar](repeating: 0, count: 512)
         guard let m = tinyasr_load_file(root.appendingPathComponent("en.tzf").path,
                                         root.appendingPathComponent("vad.onnx").path, &error, 512) else {
@@ -26,6 +27,7 @@ private struct Word: Decodable {
 
 final class Speech {
     private let model: SpeechModel
+    private let names: String
     private let file: OpaquePointer
     private var result = ""
     // Only short utterances need a second chance. The recognizer itself
@@ -33,12 +35,15 @@ final class Speech {
     private var shortAudio: [Float]? = []
     static let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
 
-    init(model: SpeechModel, beam: UInt32 = 1) throws {
+    // names: what the speaker is likely to name. The recognizer leans towards them.
+    init(model: SpeechModel, beam: UInt32 = 1, names: String = "") throws {
         self.model = model
+        self.names = names
         var error = [CChar](repeating: 0, count: 512)
         guard let f = tinyasr_file_new(model.handle, "en", beam, &error, 512) else {
             throw Problem(String(cString: error))
         }
+        tinyasr_file_set_context(f, names, nil, nil, 0)
         file = f
     }
 
@@ -70,6 +75,7 @@ final class Speech {
             for beam: UInt32 in [1, 4] {
                 guard let alt = tinyasr_file_new(model.handle, "en", beam, nil, 0) else { break }
                 defer { tinyasr_file_free(alt) }
+                tinyasr_file_set_context(alt, names, nil, nil, 0)
                 let lead = [Float](repeating: 0, count: beam == 1 ? 3648 : 6400)
                 tinyasr_file_push(alt, lead, lead.count)
                 tinyasr_file_push(alt, samples, samples.count)
@@ -112,6 +118,7 @@ final class LiveSpeech {
     private var preRoll: [Float] = []
     private var skipping = false
     private let beam: UInt32
+    private let names: String
     private let partial: (String) -> Void
     private let turn: ((String) -> Void)?
     private var committed = ""
@@ -119,25 +126,38 @@ final class LiveSpeech {
     private var shortAudio: [Float]? = []
     private var emitted = false
     private let endpoint: SmartTurn?
+    private let detector: SpeechDetector?
+    private var unheard: [Float] = [] // less than the detector's next 32 ms
+    private var away = false          // nobody near has spoken for 200 ms
+    private var onset: [Float] = []   // the last 160 ms of that, as a word can start softly
     private let own: () -> String?
     private var voice: [Float] = [] // the last 8 s of the open turn
-    private var loud = 0            // samples of sound in it
+    private var loud = 0            // samples of speech in it
     private var asked = false       // once per pause
     private var holding = false     // the pause was mid-sentence
     private var unchanged = 0       // samples since the last new word
     private var heard: String?      // what Tern was saying while this turn arrived
     private static let pause = 3200, patience = 25600
 
+    // More is coming after "and", and after letters: "K E L", "D R A dot".
+    private static func unfinished(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.suffix(2)
+        return ["a", "an", "and", "but", "my", "of", "or", "the", "then", "to", "with", "your"].contains(words.last ?? "")
+            || words.count == 2 && words.allSatisfy { $0.count == 1 || $0 == "dot" }
+    }
+
     // own: what Tern is saying or just said, so it never obeys itself.
-    init(model: SpeechModel, accurate: Bool, endpoint: SmartTurn? = nil, own: @escaping () -> String? = { nil },
+    init(model: SpeechModel, accurate: Bool, names: String = "", endpoint: SmartTurn? = nil, own: @escaping () -> String? = { nil },
          partial: @escaping (String) -> Void, turn: ((String) -> Void)?) throws {
         self.model = model
+        self.names = names
         self.endpoint = turn == nil ? nil : endpoint
+        detector = turn == nil ? nil : try SpeechDetector(root: model.root)
         self.own = turn == nil ? { nil } : own // hold-to-talk is as before
         self.partial = partial
         self.turn = turn
         beam = accurate ? 4 : 1
-        decoder = try Self.session(model, beam)
+        decoder = try Self.session(model, beam, names)
         // Give the first word the same onset context as speech after a pause.
         // Feed one silent chunk immediately, without delaying the microphone.
         if turn != nil { try silence(5120) }
@@ -148,11 +168,12 @@ final class LiveSpeech {
         try consume(tinyasr_session_push(decoder, zeros, count), final: false)
     }
 
-    private static func session(_ model: SpeechModel, _ beam: UInt32) throws -> OpaquePointer {
+    private static func session(_ model: SpeechModel, _ beam: UInt32, _ names: String) throws -> OpaquePointer {
         var error = [CChar](repeating: 0, count: 512)
         guard let session = tinyasr_session_new(model.handle, "en", nil, beam, 1, &error, 512) else {
             throw Problem(String(cString: error))
         }
+        tinyasr_session_set_context(session, names, nil, nil, 0)
         return session
     }
     deinit { tinyasr_session_free(decoder) }
@@ -207,7 +228,7 @@ final class LiveSpeech {
     }
 
     private func restart() throws {
-        let next = try Self.session(model, beam)
+        let next = try Self.session(model, beam, names)
         tinyasr_session_free(decoder)
         decoder = next
         draft = ""
@@ -217,29 +238,51 @@ final class LiveSpeech {
         emptySamples = 0
     }
 
-    func feed(_ buffer: AVAudioPCMBuffer) throws -> Double {
-        let pcm = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
-        guard !pcm.isEmpty else { return 0 }
-        if let n = shortAudio?.count {
-            if n + pcm.count <= 16000 { shortAudio?.append(contentsOf: pcm) }
-            else { shortAudio = nil }
-        }
-        let rms = sqrt(Double(pcm.reduce(Float.zero) { $0 + $1 * $1 }) / Double(pcm.count))
-        if turn != nil {
-            if rms < 0.00316 { quietSamples += pcm.count } // below -50 dBFS
-            else {
+    // What the recognizer gets to hear. Between the speaker's words that is silence,
+    // so that a voice across the room adds none of its own. Hold-to-talk passes everything.
+    private func near(_ pcm: UnsafeBufferPointer<Float>) -> [Float] {
+        guard let detector else { return Array(pcm) }
+        unheard.append(contentsOf: pcm)
+        var sound: [Float] = []
+        while unheard.count >= SpeechDetector.chunk {
+            let chunk = Array(unheard.prefix(SpeechDetector.chunk))
+            unheard.removeFirst(SpeechDetector.chunk)
+            if detector.speaking(chunk) {
+                sound += onset + chunk
+                onset = []
+                away = false
                 quietSamples = 0
-                loud += pcm.count
+                loud += SpeechDetector.chunk
                 asked = false
                 // Noted at the sound, since words can surface after Tern stops.
                 heard = own() ?? heard
+                continue
             }
-            unchanged += pcm.count
+            quietSamples += SpeechDetector.chunk
+            if !away { sound += chunk; away = quietSamples >= Self.pause; continue }
+            onset += chunk
+            if onset.count > 2560 {
+                onset.removeFirst(SpeechDetector.chunk)
+                sound += [Float](repeating: 0, count: SpeechDetector.chunk)
+            }
         }
-        // TinyASR keeps audio since the last commit. Park the encoder
-        // during sustained silence and keep two streaming chunks of onset.
+        return sound
+    }
+
+    func feed(_ buffer: AVAudioPCMBuffer) throws -> Double {
+        let raw = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+        guard !raw.isEmpty else { return 0 }
+        if let n = shortAudio?.count {
+            if n + raw.count <= 16000 { shortAudio?.append(contentsOf: raw) }
+            else { shortAudio = nil }
+        }
+        let rms = sqrt(Double(raw.reduce(Float.zero) { $0 + $1 * $1 }) / Double(raw.count))
+        let pcm = near(raw)
+        unchanged += pcm.count
+        // TinyASR keeps audio since the last commit. Park the encoder while
+        // nobody speaks and keep two streaming chunks of onset.
         if turn != nil && committed.isEmpty && draft.isEmpty {
-            if (skipping || quietSamples >= 48000) && rms < 0.001 {
+            if (skipping || quietSamples >= 48000) && quietSamples > 0 {
                 skipping = true
                 preRoll.append(contentsOf: pcm)
                 if preRoll.count > 10240 { preRoll.removeFirst(preRoll.count - 10240) }
@@ -256,12 +299,12 @@ final class LiveSpeech {
                 }
                 skipping = false
             }
-            // In steady background noise the VAD may never emit a word.
+            // Talk in another room may never give a word.
             // Preserve the onset across the decoder refresh in that case too.
             emptySamples += pcm.count
             if emptySamples > 149760 { preRoll.append(contentsOf: pcm) }
         }
-        try consume(tinyasr_session_push(decoder, pcm.baseAddress, pcm.count), final: false)
+        if !pcm.isEmpty { try consume(tinyasr_session_push(decoder, pcm, pcm.count), final: false) }
         if !draft.isEmpty || !committed.isEmpty {
             emptySamples = 0
             preRoll.removeAll(keepingCapacity: true)
@@ -284,7 +327,8 @@ final class LiveSpeech {
                         // the recognizer hear more of the pause ahead of time.
                         try silence(5120)
                         // Its own end-of-turn head marks an open sentence.
-                        done = !draft.hasSuffix("...")
+                        let said = [committed, draft].filter { !$0.isEmpty }.joined(separator: " ")
+                        done = !said.hasSuffix("...") && !Self.unfinished(said)
                         holding = !done
                     }
                 }
@@ -319,7 +363,7 @@ final class LiveSpeech {
     @discardableResult private func secondChance() throws -> Bool {
         // Its retries apply to a second or less, so leave the pause out.
         guard loud > 0 && loud <= 16000,
-              let text = try? transcribe(Array(voice.dropLast(max(0, quietSamples - Self.pause)))),
+              let text = try? transcribe(Array(voice.dropLast(max(0, quietSamples - onset.count - Self.pause)))),
               !isEcho(text) else { return false }
         partial(text)
         turn?(text)
@@ -328,7 +372,7 @@ final class LiveSpeech {
     }
 
     private func transcribe(_ samples: [Float]) throws -> String {
-        let whole = try Speech(model: model, beam: beam)
+        let whole = try Speech(model: model, beam: beam, names: names)
         let buffer = AVAudioPCMBuffer(pcmFormat: Speech.format, frameCapacity: AVAudioFrameCount(samples.count))!
         buffer.frameLength = buffer.frameCapacity
         buffer.floatChannelData![0].update(from: samples, count: samples.count)
@@ -347,13 +391,56 @@ final class LiveSpeech {
     }
 }
 
+// A session kept on this Mac so that it can be played back to Tern later. Only Labs turns this on.
+final class Recording {
+    private let audio: AVAudioFile, notes: FileHandle
+    private let queue = DispatchQueue(label: "recording", qos: .utility)
+    private var frames = 0, quiet = 0
+
+    init(in folder: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let name = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)",
+                                                    timeZone: .current, calendar: .current))
+        let file = folder.appendingPathComponent(name)
+        // CAF can still be read if Tern ends before the file is closed.
+        audio = try AVAudioFile(forWriting: file.appendingPathExtension("caf"), settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false], commonFormat: .pcmFormatFloat32, interleaved: false)
+        let log = file.appendingPathExtension("jsonl")
+        guard fm.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw Problem("Couldn’t save a recording.") }
+        notes = try FileHandle(forWritingTo: log)
+    }
+
+    // A silence is cut to four seconds, longer than any pause that matters to Tern.
+    func add(_ buffer: AVAudioPCMBuffer) {
+        queue.async { [self] in
+            let pcm = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+            quiet = pcm.contains { abs($0) > 0.003 } ? 0 : quiet + pcm.count
+            guard quiet <= 64000 else { return }
+            try? audio.write(from: buffer)
+            frames += pcm.count
+        }
+    }
+
+    func note(_ what: String, _ text: String) {
+        queue.async { [self] in
+            guard let line = try? JSONEncoder().encode(["at": String(format: "%.1f", Double(frames) / 16000), what: text]) else { return }
+            try? notes.write(contentsOf: line + Data("\n".utf8))
+        }
+    }
+}
+
 final class Microphone {
+    // Tests play a file here in place of the real microphone. Returns how to stop it.
+    static var source: ((@escaping (Result<AVAudioPCMBuffer, Error>) -> Void) -> () -> Void)?
+    private var halt: (() -> Void)?
     private var engine = AVAudioEngine()
     private let queue = DispatchQueue(label: "speech", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private var speech: LiveSpeech?
     private var accepting = true
 
-    init(accurate: Bool, level: @escaping (Double) -> Void, partial: @escaping (String) -> Void,
+    init(accurate: Bool, names: @escaping () -> String = { "" }, recording: Recording? = nil, level: @escaping (Double) -> Void, partial: @escaping (String) -> Void,
          turn: ((String) -> Void)?, failure: @escaping (Error) -> Void) throws {
         let live = turn != nil
         queue.async {
@@ -364,7 +451,7 @@ final class Microphone {
             }
             do {
                 // The turn model lives only as long as this live session.
-                self.speech = try LiveSpeech(model: SpeechModel(), accurate: accurate,
+                self.speech = try LiveSpeech(model: SpeechModel(), accurate: accurate, names: names(),
                     endpoint: live ? try? SmartTurn() : nil, own: { Voice.shared.recent() },
                     partial: { cut($0, partial) },
                     turn: turn.map { deliver in { cut($0, deliver) } })
@@ -373,10 +460,15 @@ final class Microphone {
         let receive: (Result<AVAudioPCMBuffer, Error>) -> Void = { [weak self] converted in
             self?.queue.async {
                 guard let self, self.accepting, let speech = self.speech else { return }
-                do { level(try speech.feed(converted.get())) }
+                do {
+                    let buffer = try converted.get()
+                    recording?.add(buffer)
+                    level(try speech.feed(buffer))
+                }
                 catch { self.accepting = false; failure(error) }
             }
         }
+        if let source = Self.source { halt = source(receive); return }
         // Echo cancellation can refuse some devices; listening must not.
         if live {
             do { try start(cancelling: true, live: true, receive); return }
@@ -421,8 +513,11 @@ final class Microphone {
 
     func stop(cancel: Bool, completion: @escaping (Result<String, Error>) -> Void) {
         Voice.shared.detach()
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        if let halt { halt() }
+        else {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+        }
         queue.async {
             self.accepting = false
             if cancel { return }

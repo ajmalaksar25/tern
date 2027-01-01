@@ -1,0 +1,466 @@
+namespace slip
+
+// How people talk, before anyone works out what they ask for: the words around
+// a request, a name given letter by letter, and names that only sound right.
+
+priv fn plain_quotes(text: str) -> str { text.replace("’", "'") }
+
+// True when `p` starts the text as whole words.
+priv fn opens_with(s: str, p: str) -> bool {
+    if !s.starts_with(p) { return false }
+    if s.len() == p.len() { return true }
+    let c = s.byte(p.len())
+    if alnum(c) || c == 39 || c == 45 { return false }
+    // "no.example.org" is an address.
+    c == 32 || p.len() + 1 == s.len() || !alnum(s.byte(p.len() + 1))
+}
+
+// The longest of these at the start of the text, as a length.
+priv fn chatter(s: str) -> u64 {
+    let best: u64 = 0
+    for p in ["no", "nope", "okay", "ok", "alright", "all right", "so", "um", "uh", "hmm", "oh", "well", "yeah", "yes", "yep", "hey", "hi", "hello", "wait", "sorry", "actually",
+              "listen", "and then", "and", "then", "also", "after that", "now", "here", "there", "over there", "over here", "in there", "from there", "just", "tern"] {
+        if p.len() > best && opens_with(s, p) { best = p.len() }
+    }
+    best
+}
+
+priv fn asking(s: str) -> u64 {
+    // "Can you see the page" is a question about the page, not a polite "see".
+    if s.starts_with("can you see") || s.starts_with("could you see") { return 0 }
+    let best: u64 = 0
+    for p in ["please", "can you", "could you", "would you", "will you", "can we", "let's", "i want you to", "i want to", "i need you to", "i need to", "i'd like you to", "i'd like to",
+              "i would like you to", "i would like to", "you need to", "you have to", "i said", "i meant", "i mean", "i told you to", "i asked you to", "go ahead and", "help me", "try to",
+              "do me a favor and", "do me a favor"] {
+        if p.len() > best && opens_with(s, p) { best = p.len() }
+    }
+    best
+}
+
+priv fn past(text: str, count: u64) -> str {
+    let i = count
+    while i < text.len() && !alnum(text.byte(i)) && text.byte(i) != 34 && text.byte(i) != 126 && text.byte(i) != 47 && text.byte(i) != 35 { i = i + 1 }
+    text[i..text.len()].clone()
+}
+
+// The request without the words people put in front of one.
+priv fn lead(text: str) -> str {
+    let t = text.trim()
+    while true {
+        let s = lower(t)
+        if literal(s) { return t }
+        let n = asking(s)
+        if n == 0 { n = chatter(s) }
+        let rest = past(t, n)
+        if n == 0 || rest.is_empty() { return t }
+        t = rest
+    }
+    t
+}
+
+// Said to be asked for: "I want you to", "can you". Talk to somebody else rarely starts so.
+priv fn asks(text: str) -> bool {
+    let t = plain_quotes(text).trim()
+    while true {
+        let s = lower(t)
+        if asking(s) > 0 { return true }
+        let n = chatter(s)
+        let rest = past(t, n)
+        if n == 0 || rest.is_empty() { return false }
+        t = rest
+    }
+    false
+}
+
+@export("slip_asks")
+pub fn asks_ffi(text: [u8]) -> bool { asks(std.text.from_utf8_slice(text) ?? "") }
+
+// A sentence about how it went. The request comes after it.
+priv fn remark(s: str) -> bool {
+    for p in ["you're ", "you are ", "you didn't ", "you did not ", "you don't ", "that's ", "that is ", "that was ", "that didn't ", "that isn't ", "that wasn't ", "this isn't ", "this is not ",
+              "it's ", "it is ", "it was ", "it didn't ", "it did not ", "it isn't ", "i didn't ", "i did not ", "i don't ", "i think ", "i'm ", "i am ", "not that", "not this", "come on", "are you "] {
+        if s.starts_with(p) { return true }
+    }
+    false
+}
+
+priv fn asked_for(text: str) -> str {
+    let t = lead(plain_quotes(text))
+    while true {
+        let s = lower(t)
+        if literal(s) || !remark(s) { return t }
+        let end = t.len()
+        for sep in [". ", "? ", "! "] {
+            let i = boundary(s, sep)
+            if i < s.len() && i + 2 < end { end = i + 2 }
+        }
+        if end == t.len() { return t }
+        t = lead(t[end..t.len()])
+    }
+    t
+}
+
+// Only says where: "And then in Orion." The request itself is still to come.
+priv fn only_where(text: str) -> bool {
+    let s = spaced(lead(plain_quotes(text)))
+    for p in [" in ", " on ", " inside ", " using ", " over in "] {
+        if !s.starts_with(p) { continue }
+        let rest = s[p.len()..s.len()].trim()
+        for d in ["the ", "my ", "this ", "that "] { if rest.starts_with(d) { rest = rest[d.len()..rest.len()].trim(); break } }
+        let words: u64 = 0
+        for w in rest.split(" ") { if !w.is_empty() { words = words + 1 } }
+        return words == 1 || words == 2
+    }
+    false
+}
+
+// What a turn of hands-free speech means for the work going on: "noise" nothing, "hold" stop it,
+// "where" the start of the next turn, "more" do this afterwards, "new" something else.
+priv fn manner(text: str) -> str {
+    let s = spaced(plain_quotes(text).replace("'", ""))
+    for h in [" wait ", " wait wait ", " hold on ", " hang on ", " stop that ", " no ", " no no ", " no no no ", " no wait ", " no stop ", " wait stop ", " wait no ", " never mind ", " nevermind ",
+              " not that ", " no not that ", " wrong ", " thats wrong ", " no thats wrong ", " thats not it ", " no thats not it ", " forget it ", " leave it "] {
+        if s == h { return "hold" }
+    }
+    let quiet = " okay ok alright all right so um uh umm uhm hmm hm mm mhm ah oh well yeah yes yep yup cool nice great good perfect awesome thanks wow now and then hello hi hey please sure fine "
+    let said = s.replace(" thank you ", " thanks ").replace(" very much ", " ").replace(" so much ", " ").replace(" got it ", " okay ").replace(" i see ", " okay ")
+    let noise = true
+    let kind = ""
+    for w in said.split(" ") {
+        if w.is_empty() { continue }
+        if !quiet.contains(" $w ") { noise = false }
+        if !kind.is_empty() { continue }
+        if w == "and" || w == "then" || w == "also" || w == "plus" { kind = "more" }
+        else if !" okay ok alright all right so um uh yeah yes now ".contains(" $w ") { kind = if s.contains(" after that ") && w == "after" { "more" } else { "new" } }
+    }
+    if noise { "noise" } else if only_where(text) { "where" } else { kind }
+}
+
+@export("slip_manner")
+pub fn manner_ffi(text: [u8], mut dest: [u8]) -> u64 { send(manner(std.text.from_utf8_slice(text) ?? ""), mut dest) }
+
+// Words that stop the work before the sentence is over. "No" alone can still turn into "now".
+priv fn urgent(text: str) -> bool {
+    let s = spaced(plain_quotes(text).replace("'", ""))
+    for p in [" stop ", " wait ", " cancel ", " hold on ", " hang on ", " never mind ", " no no ", " no wait ", " no stop ", " no dont ", " dont "] { if s.starts_with(p) { return true } }
+    false
+}
+
+@export("slip_urgent")
+pub fn urgent_ffi(text: [u8]) -> bool { urgent(std.text.from_utf8_slice(text) ?? "") }
+
+test "the words around a request" {
+    assert lead("No, no, no, I want you to come back to Orion.") == "come back to Orion."
+    assert lead("And then over there, open a new tab") == "open a new tab"
+    assert lead("Okay.") == "Okay."
+    assert lead("now no.example.org") == "no.example.org"
+    assert lead("No type hello") == "type hello"
+    assert asked_for("No, you’re not getting it. Can you see the page?") == "Can you see the page?"
+    assert asked_for("That's wrong. Scroll down.") == "Scroll down."
+    assert asked_for("That's a nice page") == "That's a nice page"
+    assert asks("No, no, I want you to go back") && asks("Okay, can you help") && !asks("I think he closed it") && !asks("no he did not")
+}
+
+test "what a turn means for the work going on" {
+    for s in ["Alright...", "Okay, cool.", "Um, yeah.", "Thank you very much!", ""] { assert manner(s) == "noise" }
+    for s in ["No.", "Wait, wait.", "That’s wrong.", "Never mind"] { assert manner(s) == "hold" }
+    for s in ["And then open a tab", "Okay, and also scroll down", "After that go back"] { assert manner(s) == "more" }
+    for s in ["Scroll down.", "No, I said Orion", "Okay, open Orion", "You see it then"] { assert manner(s) == "new" }
+    for s in ["And then in Orion.", "In the search bar", "Okay, on the second tab..."] { assert manner(s) == "where" }
+    for s in ["In Orion, open a new tab", "On the page scroll down please", "Information", "Open Orion"] { assert manner(s) == "new" }
+    assert urgent("Stop") && urgent("No, no") && urgent("don’t send") && !urgent("No") && !urgent("Now open") && !urgent("Stopwatch")
+}
+
+// Letters given one by one or in scraps: "Z-O-R-V-A.in", "ZOR VA.I.N.", "Z O R V A dot I N".
+// `before` is the address that was wrong, whose ending a run of letters may repeat.
+priv fn spelled(text: str, before: str) -> str {
+    let t = lead(plain_quotes(text))
+    for p in ["it's ", "it is ", "that's ", "that is ", "spelled ", "spelt ", "the spelling is "] { if lower(t).starts_with(p) { t = t[p.len()..t.len()].trim() } }
+    let flat = t.replace("-", " ").replace(",", " ")
+    for d in [" dot ", " Dot ", " DOT "] { flat = flat.replace(d, " . ").replace(d, " . ") }
+    let end = flat.len()
+    while end > 0 && !alnum(flat.byte(end-1)) { end = end - 1 }
+    let parts = Vec.new<str>()
+    parts.push("")
+    let pieces: u64 = 0
+    let body = flat[0..end].clone()
+    for token in body.split(" ") {
+        let first = true
+        for piece in token.split(".") {
+            if !first { parts.push("") }
+            first = false
+            if piece.is_empty() { continue }
+            if piece.len() > 4 { return "" }
+            for i in 0..piece.len() {
+                let c = piece.byte(i)
+                let capital = (c >= 65 && c <= 90) || (c >= 48 && c <= 57)
+                // The ending may be written as usual.
+                if !capital && !(c >= 97 && c <= 122 && (piece.len() == 1 || parts.len() > 1)) { return "" }
+            }
+            pieces = pieces + 1
+            let last = parts.len() - 1
+            parts[last] = "${parts[last]}${lower(piece)}"
+        }
+    }
+    if pieces < 2 { return "" }
+    let singles = true
+    for p in parts { if p.len() != 1 { singles = false } }
+    let word = ""
+    let ended = false
+    for i in 0..parts.len() {
+        let p = parts[i].clone()
+        if p.is_empty() { continue }
+        // "va.I.N" ends in "in".
+        let joined = singles || word.is_empty() || (ended && p.len() == 1 && parts[i-1].len() == 1)
+        word = if joined { "$word$p" } else { "$word.$p" }
+        if !joined { ended = true }
+    }
+    if word.len() < 4 { return "" }
+    let dot = last_dot(before)
+    if !word.contains(".") && dot < before.len() {
+        let ending = lower(before[dot+1..before.len()])
+        if word.ends_with(ending) && word.len() > ending.len() + 2 { word = "${word[0..word.len()-ending.len()]}.$ending" }
+    }
+    // The last letter is easily cut off: "keldra.i" after "zorva.in".
+    let end_at = last_dot(word)
+    if end_at + 2 == word.len() && dot < before.len() {
+        let ending = lower(before[dot+1..before.len()])
+        if ending.starts_with(word[end_at+1..word.len()]) { word = "${word[0..end_at]}.$ending" }
+    }
+    word
+}
+
+priv fn last_dot(s: str) -> u64 {
+    let at = s.len()
+    for i in 0..s.len() { if s.byte(i) == 46 { at = i } }
+    at
+}
+
+// A turn that only gives a name again: "spelled", then the name, or "site" and the address as it was heard.
+priv fn amended(text: str, before: str) -> str {
+    let word = spelled(text, before)
+    if !word.is_empty() { return "spelled\t$word" }
+    let t = lead(plain_quotes(text))
+    for p in ["it's ", "it is ", "that's "] { if lower(t).starts_with(p) { t = t[p.len()..t.len()].trim() } }
+    while t.ends_with(".") || t.ends_with("!") || t.ends_with("?") || t.ends_with(",") { t = t[0..t.len()-1].clone() }
+    if t.contains(" ") || t.starts_with("/") || t.starts_with("~") || addresses(t).len() != 1 { return "" }
+    "site\t$t"
+}
+
+@export("slip_amended")
+pub fn amended_ffi(text: [u8], before: [u8], mut dest: [u8]) -> u64 {
+    send(amended(std.text.from_utf8_slice(text) ?? "", std.text.from_utf8_slice(before) ?? ""), mut dest)
+}
+
+test "a name given letter by letter" {
+    assert spelled("ZOR VAA.I.N.", "") == "zorvaa.in"
+    assert spelled("It's Z-O-R-V-A.in", "") == "zorva.in"
+    assert spelled("Z O R V A dot I N", "") == "zorva.in" && spelled("Z O R V A dot dot I n...", "") == "zorva.in"
+    assert spelled("Z.O.R.V.A.I.N.", "sober.in") == "zorva.in"
+    assert spelled("Z O R V A", "") == "zorva"
+    assert spelled("K E L, D R A.I...", "zorva.in") == "keldra.in" && spelled("K E L, D R A.I...", "zorva.com") == "keldra.i"
+    assert spelled("NASA", "") == "" && spelled("TV", "") == "" && spelled("Open a tab", "") == "" && spelled("Scroll down.", "") == ""
+    assert amended("No, zorva.in.", "") == "site\tzorva.in"
+    assert amended("Go to zorva.in", "") == "" && amended("Okay.", "") == ""
+}
+
+// A name as the ear keeps it: its consonants, with those that are easily
+// mistaken for each other made one, and how many syllables it has.
+priv fn sound(name: str) -> str {
+    let s = compact(name)
+    let out = ""
+    let syllables: u64 = 0
+    let held = false
+    let last = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        let d: u8 = if i + 1 < s.len() { s.byte(i+1) } else { 0 }
+        let soft = d == 101 || d == 105 || d == 121
+        if vowel(c) || (c == 121 && i > 0) {
+            // A final e is silent after a consonant.
+            if !held && !(c == 101 && i + 1 == s.len() && syllables > 0) { syllables = syllables + 1 }
+            held = true
+            last = ""
+            i = i + 1
+            continue
+        }
+        let step: u64 = 1
+        let k = ""
+        if c == 116 && d == 104 { k = "s"; step = 2 }
+        else if c == 116 && d == 99 { k = "" }
+        else if (c == 99 || c == 115 || c == 122) && d == 104 { k = "j"; step = 2 }
+        else if c == 112 && d == 104 { k = "f"; step = 2 }
+        else if c == 100 && d == 103 { k = "" }
+        else if c == 106 || (c == 103 && soft) { k = "j" }
+        else if c == 115 || c == 122 || (c == 99 && soft) { k = "s" }
+        else if c == 99 || c == 107 || c == 113 || c == 103 { k = "k" }
+        else if c == 120 { k = "ks" }
+        else if c == 118 || c == 119 { k = "v" }
+        else if c == 116 || c == 100 { k = "t" }
+        else if c == 98 || c == 112 { k = "p" }
+        // An r before another consonant or at the end is often not said.
+        else if c == 114 { k = if vowel(d) { "r" } else { "" } }
+        else if c == 104 { k = "" }
+        else { k = s[i..i+1].clone() }
+        if !k.is_empty() && k != last { out = "$out$k"; last = k.clone() }
+        if !k.is_empty() { held = false }
+        i = i + step
+    }
+    "$out$syllables"
+}
+
+// The one name that sounds the same. Two consonants are too few to tell names apart.
+priv fn alike(name: str, names: str) -> str {
+    let q = sound(name)
+    if q.len() < 4 { return "" }
+    let found = ""
+    for row in names.lines() {
+        if row.is_empty() || sound(row) != q { continue }
+        found = if found.is_empty() || found == row { row.clone() } else { "?" }
+    }
+    if found == "?" { "" } else { found }
+}
+
+@export("slip_alike")
+pub fn alike_ffi(name: [u8], names: [u8], mut dest: [u8]) -> u64 {
+    send(alike(std.text.from_utf8_slice(name) ?? "", std.text.from_utf8_slice(names) ?? ""), mut dest)
+}
+
+// Put a known address in the place of one that sounds the same and ends the same.
+priv fn tuned(text: str, sites: str) -> str {
+    if literal(lower(text)) { return text.clone() }
+    let out = text.clone()
+    for heard in addresses(text) {
+        let h = host(heard)
+        let dot = last_dot(h)
+        if dot == h.len() { continue }
+        let ending = h[dot..h.len()].clone()
+        let names = Vec.new<str>()
+        let known = false
+        for site in sites.lines() {
+            let k = host(site)
+            if k == h { known = true }
+            if k.ends_with(ending) { names.push(k[0..k.len()-ending.len()].clone()) }
+        }
+        if known { continue }
+        let rows = std.text.join(names, "\n")
+        let at = out.find(heard) ?? out.len()
+        if at == out.len() { continue }
+        // The first syllable may have become a word of its own: "the photo".
+        let start = at
+        if at > 1 {
+            start = at - 1
+            while start > 0 && out.byte(start-1) != 32 { start = start - 1 }
+        }
+        let joined = alike("${out[start..at]}${h[0..dot]}", rows)
+        let name = if joined.is_empty() { alike(h[0..dot], rows) } else { joined.clone() }
+        if name.is_empty() { continue }
+        let from = if joined.is_empty() { at } else { start }
+        out = "${out[0..from]}$name$ending${out[at+h.len()..out.len()]}"
+    }
+    out
+}
+
+@export("slip_tuned")
+pub fn tuned_ffi(text: [u8], sites: [u8], mut dest: [u8]) -> u64 {
+    send(tuned(std.text.from_utf8_slice(text) ?? "", std.text.from_utf8_slice(sites) ?? ""), mut dest)
+}
+
+test "names that sound the same" {
+    assert sound("zorvaj") == sound("sorvage") && sound("sefodi") == sound("the photo") && sound("sefodi") != sound("photo")
+    assert alike("commit", "Comet\nNotes") == "Comet" && alike("nodes", "Comet\nNotes") == "Notes"
+    assert alike("format", "Comet\nNotes") == "" && alike("arc", "Ark\nNotes") == ""
+    assert alike("commit", "Comet\nKomet") == ""
+    let sites = "sefodi.in\nexample.org"
+    assert tuned("Now go to the photo.in.", sites) == "Now go to sefodi.in."
+    assert tuned("open a new tab and go to Sefody.in", sites) == "open a new tab and go to sefodi.in"
+    assert tuned("go to sefody.com", sites) == "go to sefody.com"
+    assert tuned("go to photo.in and sample.org", sites) == "go to photo.in and sample.org"
+    assert tuned("type sefody.in", sites) == "type sefody.in"
+}
+
+// A question only the window in front can answer.
+priv fn about_screen(text: str) -> bool {
+    let s = lower(text)
+    for p in ["can you see ", "could you see ", "do you see ", "what do you see", "what can you see", "what am i looking at", "what's on my screen", "what is on my screen", "what's on the screen",
+              "what is on the screen", "what's on screen", "what is on screen", "what's on this page", "what is on this page", "what's on the page", "what is this page", "what's this page",
+              "what does this page ", "what does this say", "what does it say", "summarize this page", "summarise this page", "read this page", "read me this page"] {
+        if s.starts_with(p) { return true }
+    }
+    false
+}
+
+// What someone wants pointed out, such as "I can log in" or "the save button".
+priv fn sought(s: str) -> u64 {
+    for p in ["find where ", "find me where ", "show me where ", "tell me where ", "find out where ", "where can i ", "where do i ", "where would i ", "where is ", "where's ", "where are ", "locate "] {
+        if s.starts_with(p) { return p.len() }
+    }
+    if s.starts_with("find the ") {
+        for end in [" button", " link", " icon", " field", " menu", " tab", " setting", " option"] { if s.ends_with(end) { return 5 } }
+    }
+    0
+}
+
+// "Type in example.org and go there" is going to a page, not dictation. Gives the address and what follows.
+priv fn typed_address(text: str) -> str {
+    let s = lower(text)
+    let n: u64 = 0
+    for p in ["type in ", "type ", "enter ", "put in "] { if n == 0 && s.starts_with(p) { n = p.len() } }
+    if n == 0 { return "" }
+    let i = n
+    while i < s.len() && s.byte(i) != 32 { i = i + 1 }
+    let word = text[n..i].clone()
+    while word.ends_with(",") || word.ends_with(".") { word = word[0..word.len()-1].clone() }
+    if addresses(word).len() != 1 { return "" }
+    let rest = s[i..s.len()].trim()
+    for lead in ["and then ", "then ", "and "] {
+        if !rest.starts_with(lead) { continue }
+        for go in ["go there", "go to it", "visit it", "open it", "go to that", "open that", "take me there"] {
+            if opens_with(rest[lead.len()..rest.len()], go) {
+                let used = s.len() - rest.len() + lead.len() + go.len()
+                return "$word\t${past(text, used)}"
+            }
+        }
+    }
+    ""
+}
+
+// A blank tab followed by an address is one step, not two tabs.
+priv fn one_tab(lines: str) -> str {
+    if !lines.contains("@web new [") { return lines.clone() }
+    let out = Vec.new<str>()
+    for line in lines.lines() {
+        if out.len() > 0 {
+            let before = out[out.len()-1].clone()
+            let blank = before.starts_with("@web new [") && before.ends_with(",\"\"]")
+            let address = ""
+            for p in ["open \"", "@navigate \"", "@web current [\"\",\"", "@web visit [\"\",\""] {
+                if line.starts_with(p) { address = line[p.len()..line.len()].clone().replace("\"]", "").replace("\"", "") }
+            }
+            if blank && !address.contains(" ") && addresses(address).len() == 1 {
+                let last = out.len() - 1
+                out[last] = "${before[0..before.len()-3]}\"$address\"]"
+                continue
+            }
+        }
+        out.push(line.clone())
+    }
+    std.text.join(out, "\n")
+}
+
+test "questions, places and addresses in everyday words" {
+    assert plan("No, you're not getting it. Can you see the site on screen right now?",0,0) == "@answer \"Can you see the site on screen right now?\""
+    assert plan("Find where I can log in.",0,0) == "@where \"I can log in\""
+    assert plan("Where is the share button?",0,0) == "@where \"the share button\""
+    assert plan("find the login button",0,0) == "@where \"the login button\""
+    assert plan("find out how this works",0,0) == ""
+    assert plan("And then over there, open a new tab and then type in zorva.in and then go there.",0,0) == "@web new [\"\",\"zorva.in\"]"
+    assert plan("type in zorva.in and go there then scroll down",1,2) == "@web current [\"\",\"zorva.in\"]\nscroll 1 2 0 360"
+    assert plan("type zorva.in",0,0) == "type \"zorva.in\""
+    assert plan("type in hello world",0,0) == "type \"hello world\"" && plan("type in the box",0,0) == "type \"in the box\""
+    assert plan("Okay, so now scroll down a bit",1,2) == "scroll 1 2 0 180" && plan("scroll down some more",1,2) == "scroll 1 2 0 360"
+    assert plan("Open a new tab and go to example.org",0,0) == "@web new [\"\",\"example.org\"]"
+    assert plan("open a new tab and scroll down",1,2) == "@web new [\"\",\"\"]\nscroll 1 2 0 360"
+    for s in ["Try again...", "No, try that again.", "one more time", "Do it again"] { assert plan(s,0,0) == "@again" }
+}

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Full duplex on synthetic audio: no microphone, no sound, no events posted.
-# Sections: turns words echo voice. "before" also times the code at another revision.
+# Sections: turns room words echo voice. "before" also times the code at another revision.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 asr=${TINYASR_LIB:-.deps/asr/target/release/libtinyasr.a}

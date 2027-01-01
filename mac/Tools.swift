@@ -173,6 +173,7 @@ extension Agent {
         }
         switch name {
         case "@answer": return try await answer(text())
+        case "@where": return "Would point out \(try text())"
         case "@look": return preview ? "Would look at the screen and \(try text())" : try await reason(text())
         case "@setting": return try await setting(rest)
         case "@menu": return try await menu(text())

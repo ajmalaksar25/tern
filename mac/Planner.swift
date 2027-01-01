@@ -326,7 +326,7 @@ extension Agent {
             try await Task.sleep(for: .milliseconds(80))
         } while ContinuousClock.now < deadline
         let done = memory.performed.last ?? ""
-        if let found = try await choose(goal, after: done, among: { $0.actionable }) { return found }
+        if let found = try await choose(goal, after: done, among: { $0.actionable }) { return try desk.targetLine("click", found) }
         return try await uncover(goal, after: done)
     }
 
@@ -339,7 +339,7 @@ extension Agent {
         let deadline = ContinuousClock.now + .milliseconds(600)
         repeat {
             _ = try await desk.observe()
-            if let line = try await choose(goal, after: done, among: { $0.actionable && $0.name.map { !before.contains($0) } == true }) { return line }
+            if let found = try await choose(goal, after: done, among: { $0.actionable && $0.name.map { !before.contains($0) } == true }) { return try desk.targetLine("click", found) }
             try await Task.sleep(for: .milliseconds(60))
         } while ContinuousClock.now < deadline
         return nil
@@ -349,10 +349,10 @@ extension Agent {
     func followUp(_ goal: String, _ step: String, before: Set<String>) async throws -> String? {
         guard desk.mode == .drive || desk.mode == .background, desk.answered, canPlan else { return nil }
         _ = try await desk.observe()
-        return try await choose(goal, after: step) { $0.actionable && $0.info.layer != nil && $0.name.map { !before.contains($0) } == true }
+        return try await choose(goal, after: step) { $0.actionable && $0.info.layer != nil && $0.name.map { !before.contains($0) } == true }.map { try desk.targetLine("click", $0) }
     }
 
-    private func choose(_ goal: String, after done: String, among allowed: (ElementEntry<AXNode>) -> Bool) async throws -> String? {
+    private func choose(_ goal: String, after done: String, among allowed: (ElementEntry<AXNode>) -> Bool) async throws -> Int? {
         var offered = [String: [Int]]()
         for (id, entry) in desk.screen.entries where allowed(entry) {
             if let name = entry.name { offered[name, default: []].append(id) }
@@ -362,7 +362,23 @@ extension Agent {
         report("Mac model · choosing among \(names.count) controls")
         guard let choice = try await Planner.pick(goal, after: done, names, model: model), let ids = offered[choice] else { return nil }
         guard ids.count == 1 else { throw Problem("Several controls are called \(choice). Which one?") }
-        return try desk.targetLine("click", ids[0])
+        return ids[0]
+    }
+
+    // Where something is: a line that marks it, and the place in words.
+    func locate(_ what: String, _ goal: String) async throws -> (String, String?)? {
+        _ = try await desk.observe()
+        let name = what.replacingOccurrences(of: #"^(the|my) | (button|link|icon)$"#, with: "", options: [.regularExpression, .caseInsensitive])
+        var found = Int(try Blood.match(name, desk.screen.labels))
+        if found == nil, canPlan { found = try await choose(goal, after: "", among: { $0.actionable }) }
+        guard let found, let entry = desk.screen.entries[found], let spot = entry.ref.frame, let window = desk.screen.window?.frame else { return nil }
+        return (try desk.targetLine("highlight", found), "\(entry.name ?? name) is \(Self.place(spot, in: window)).")
+    }
+
+    static func place(_ spot: CGRect, in window: CGRect) -> String {
+        let x = (spot.midX - window.minX) / window.width, y = (spot.midY - window.minY) / window.height
+        let row = y < 0.34 ? "top" : y > 0.66 ? "bottom" : "", side = x < 0.34 ? "left" : x > 0.66 ? "right" : ""
+        return row.isEmpty ? (side.isEmpty ? "in the middle" : "on the \(side)") : "at the \(row)" + (side.isEmpty ? "" : " \(side)")
     }
 }
 

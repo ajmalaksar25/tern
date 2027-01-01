@@ -79,6 +79,12 @@ pub fn installed_ffi(name: [u8], apps: [u8], mut dest: [u8]) -> u64 {
     send(installed(std.text.from_utf8_slice(name) ?? "", std.text.from_utf8_slice(apps) ?? ""), mut dest)
 }
 
+priv fn exactly(name: str, apps: str) -> str {
+    let q = compact(app_name(name))
+    for app in apps.lines() { if !q.is_empty() && compact(app) == q { return app.clone() } }
+    ""
+}
+
 // How many letters differ, counting two swapped neighbours as one mistake.
 priv fn slips(a: str, b: str) -> u64 {
     let width = b.len() + 1
@@ -119,13 +125,16 @@ priv fn near(name: str, apps: str) -> str {
 // What a request that only opens one thing is after, before any model is asked:
 // an address, a site by name, or an app whose name was misspelled.
 priv fn destination(request: str, apps: str) -> str {
-    let s = lower(request).trim()
+    let s = lower(asked_for(request)).trim()
     while s.ends_with(".") || s.ends_with("!") || s.ends_with("?") { s = s[0..s.len()-1].clone() }
+    for end in [", please", " please", " for me", " again", " now", " instead"] { if s.ends_with(end) { s = s[0..s.len()-end.len()].trim() } }
     let rest = ""
-    let opens = false
-    for verb in ["open up ", "open ", "launch ", "go to ", "visit ", "take me to ", "pull up ", "bring up "] {
-        if rest.is_empty() && s.starts_with(verb) { rest = s[verb.len()..s.len()].trim(); opens = verb.starts_with("open") || verb == "launch " }
+    let verb = ""
+    for v in ["open up ", "open ", "launch ", "switch back to ", "switch over to ", "switch to ", "come back to ", "go back to ", "get back to ", "take me back to ", "return to ", "go to ", "visit ",
+              "take me to ", "pull up ", "bring up "] {
+        if verb.is_empty() && s.starts_with(v) { rest = s[v.len()..s.len()].trim(); verb = v.clone() }
     }
+    let opens = verb.starts_with("open") || verb == "launch "
     for w in ["the ", "my "] { if rest.starts_with(w) { rest = rest[w.len()..rest.len()].trim() } }
     if rest.is_empty() || points(rest) { return "" }
     for w in [" in ", " on ", " with ", " and ", " then ", " to ", " for ", " from ", ","] { if rest.contains(w) { return "" } }
@@ -136,10 +145,17 @@ priv fn destination(request: str, apps: str) -> str {
         let h = host(rest)
         return if rest.ends_with(h) || rest.ends_with("$h/") { "address\t$h" } else { "" }
     }
-    if !opens { return "" }
-    let app = installed(rest, apps)
+    // "Go to settings" can mean a part of the window. Only a whole name is an app then.
+    let partly = opens || verb.contains("back") || verb == "return to "
+    let app = if partly { installed(rest, apps) } else { exactly(rest, apps) }
+    for end in [" the browser", " browser", " the app", " app", " application"] {
+        if app.is_empty() && rest.ends_with(end) { rest = rest[0..rest.len()-end.len()].trim(); app = installed(rest, apps) }
+    }
     if app.is_empty() { app = near(rest, apps) }
-    if app.is_empty() { "" } else { "app\t$app" }
+    if !app.is_empty() && opens { return "app\t$app" }
+    if app.is_empty() { app = alike(rest, apps) }
+    // Something on the screen may have the very name that was said.
+    if app.is_empty() { "" } else { "like\t$app\t$rest" }
 }
 
 @export("slip_destination")
@@ -163,6 +179,11 @@ test "an app, a site and an address are told apart without a model" {
     assert destination("open that site", apps) == ""
     assert destination("open their website", apps) == ""
     assert destination("go to sleep", apps) == ""
+    assert destination("No, no, no, I want you to come back to Spotify.", apps) == "like\tSpotify\tspotify"
+    assert destination("No, I said open spotify the app", apps) == "app\tSpotify"
+    assert destination("switch back to my calendar, please", apps) == "like\tCalendar\tcalendar"
+    assert destination("open kallendur", apps) == "like\tCalendar\tkallendur"
+    assert destination("go back to the previous page", apps) == ""
     assert slips("calender", "calendar") == 1 && slips("spotfiy", "spotify") == 1 && slips("", "abc") == 3
 }
 
@@ -465,7 +486,11 @@ priv fn bind(request: str, facts: Facts, steps: str, last: bool) -> str {
                     if last { continue }
                     return "revise\nThe user means something in the app in front, not $row."
                 }
-                if !row.is_empty() && !moved { moved = true; "@window ${std.json.encode(row)}\n@pick ${std.json.encode(request)}" }
+                // An app the user named beats a window they did not.
+                if !row.is_empty() && wanted.len() == 1 && !mentions(request, row) && !row.starts_with("${wanted[0]}: ") {
+                    return look(request, wanted, facts.front)
+                }
+                else if !row.is_empty() && !moved { moved = true; "@window ${std.json.encode(row)}\n@pick ${std.json.encode(request)}" }
                 else if moved { "" }
                 else {
                     let app = installed(a, facts.apps)
@@ -909,6 +934,7 @@ test "an open window is found by its title" {
     assert sample("back to my notes", "switchTo\tNotes") == "run\n@window \"Notes: Budget\"\n@pick \"back to my notes\""
     assert sample("open that link", "switchTo\tWeekly sync") == "revise\nThe user means something in the app in front, not Safari: Weekly sync."
     assert sample("leave this sync", "switchTo\tWeekly sync") == "run\n@window \"Safari: Weekly sync\"\n@pick \"leave this sync\""
+    assert bind("Can you open the notes and explain the day", Facts { front: "Finder", said: "", apps: "Finder\nNotes", windows: "Safari: Itinerary" }, "switchTo\tItinerary", true) == "run\nopen \"Notes\"\n@look \"Can you open the notes and explain the day\""
     assert sample("leave the meeting", "switchTo\tStandup") == "revise\nNo open window is called Standup."
 }
 

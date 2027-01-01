@@ -73,6 +73,12 @@ import FreefallCore
         _ = try await sure.run("click Send")
         try expect(try await shows("Went out: See you at eight"), "a yes sends it")
 
+        // Pointing something out marks it without pressing it, and "it" is that control from then on.
+        let guide = agent()
+        let told = try await guide.run("Where is the Send button?")
+        try expect(told.hasPrefix("Send is ") && told.hasSuffix(".") && guide.memory.target != nil, "said where the button is: \(told)")
+        try expect(guide.memory.performed.allSatisfy { $0.hasPrefix("highlight ") }, "pointed, not pressed")
+
         // An app stuck behind a macOS question answers nothing, and must not hold Tern up.
         if let room = Apps.find("TernRoom")?.processIdentifier {
             kill(room, SIGSTOP)

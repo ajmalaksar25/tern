@@ -26,6 +26,8 @@ priv fn shortcut(s: str) -> str {
         "previous tab" => "ctrl+shift+tab",
         "new tab" => "cmd+t",
         "close tab" => "cmd+w",
+        "close this tab" => "cmd+w",
+        "close the tab" => "cmd+w",
         "reopen tab" => "cmd+shift+t",
         "address bar" => "cmd+l",
         "refresh" => "cmd+r",
@@ -156,6 +158,8 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     for p in ["type ", "type, ", "type: ", "dictate ", "write exactly "] {
         if s.starts_with(p) {
             let body = t[p.len()..t.len()].clone()
+            // "Type in hello" is how people say it. "Type in the box" is a place.
+            if p == "type " && lower(body).starts_with("in ") && !points(body) && !lower(body).starts_with("in the ") { body = body[3..body.len()].trim() }
             if s.starts_with("type #") && body.contains(" \"") && body.ends_with("\"") && !body.contains("\n") {
                 return "type $body"
             }
@@ -177,6 +181,8 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
         let app = t[23..s.len()-7].trim()
         if !app.is_empty() { return operation("web", "window", app, "") }
     }
+    let place = sought(s)
+    if place > 0 { return "@where ${std.json.encode(t[place..s.len()].trim())}" }
     if s.starts_with("show me how ") || s.starts_with("teach me ") || s.starts_with("walk me through ") { return "" }
     for p in ["underline ", "draw an arrow to ", "arrow to ", "draw a box around ", "box around ", "draw an oval around ", "add a label to "] {
         if s.starts_with(p) {
@@ -198,11 +204,16 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     if s == "right click" || s == "right-click" || s == "right click here" { return "click $x $y right" }
     if s == "stop" || s == "cancel" { return "@stop" }
     if s == "continue" || s == "resume" || s == "keep going" { return "@continue" }
-    if s == "again" || s == "do that again" { return "@again" }
+    for again in ["again", "do that again", "do it again", "try again", "try that again", "try it again", "retry", "one more time", "once more", "repeat that"] {
+        if s == again { return "@again" }
+    }
     if s == "read screen" || s == "read the screen" || s == "list controls" { return "@read" }
     if s == "clear drawings" { return "clear" }
-    if s == "scroll down a bit more" { return "scroll $x $y 0 180" }
-    if s == "scroll up a bit more" { return "scroll $x $y 0 -180" }
+    for some in [" a bit more", " a little more", " a little bit", " a bit", " a little", " slightly"] {
+        if s == "scroll down$some" { return "scroll $x $y 0 180" }
+        if s == "scroll up$some" { return "scroll $x $y 0 -180" }
+    }
+    for more in [" some more", " more", " again", " further", " please", " now"] { if s.starts_with("scroll ") && s.ends_with(more) { s = s[0..s.len()-more.len()].clone() } }
     if s == "scroll down" { return "scroll $x $y 0 360" }
     if s == "scroll up" { return "scroll $x $y 0 -360" }
     if s == "scroll left" { return "scroll $x $y -360 0" }
@@ -214,7 +225,8 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
             let target = t[p.len()..s.len()].trim()
             let name = app_name(target)
             let n = lower(name)
-            if name.is_empty() { return "" }
+            // "Open Notes, make a list" asks for more than an app.
+            if name.is_empty() || (!quoted(target) && name.contains(", ")) { return "" }
             if !quoted(target) && p != "launch " && p != "switch to " {
                 if n == "files" || (n == "finder" && (rest.starts_with("go to ") || rest.starts_with("navigate to "))) {
                     return "@folder \"~\""
@@ -247,6 +259,8 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     for p in ["find ", "search for "] {
         if s.starts_with(p) {
             let target = unquote(t[p.len()..s.len()].trim())
+            // "Find out how" and "find me a" are requests, not words to look for on a page.
+            for w in ["where", "how", "what", "who", "when", "why", "if", "out", "me"] { if p == "find " && opens_with(lower(target), w) { return "" } }
             if rest.ends_with(" result") || rest.ends_with(" result.") {
                 let follow = if rest.ends_with(".") { rest[0..rest.len()-1].trim() } else { rest.trim() }
                 if !ordinal(follow).is_empty() {
@@ -288,7 +302,15 @@ priv fn step(raw: str, x: i32, y: i32, rest: str) -> str {
     ""
 }
 
+// As it was said, or else without the talk around it.
 priv fn plan(text: str, x: i32, y: i32) -> str {
+    let core = asked_for(text)
+    if about_screen(core) { return "@answer ${std.json.encode(core)}" }
+    let whole = steps_of(text, x, y)
+    one_tab(if whole.is_empty() && core != text.trim() { steps_of(core, x, y) } else { whole })
+}
+
+priv fn steps_of(text: str, x: i32, y: i32) -> str {
     let t = text.trim()
     let lines = Vec.new<str>()
     while !t.is_empty() {
@@ -304,6 +326,14 @@ priv fn plan(text: str, x: i32, y: i32) -> str {
                 }
             }
             if start == t.len() { break }
+        }
+        let typed_in = typed_address(t)
+        if !typed_in.is_empty() {
+            let cut = typed_in.find("\t") ?? typed_in.len()
+            lines.push(operation("web", "current", "", typed_in[0..cut]))
+            t = typed_in[cut+1..typed_in.len()].trim()
+            for sep in ["and then ", "then ", "and "] { if lower(t).starts_with(sep) { t = t[sep.len()..t.len()].trim(); break } }
+            continue
         }
         let end = t.len()
         let next = end

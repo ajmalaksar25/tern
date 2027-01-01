@@ -2,6 +2,46 @@
 
 Start with the [Skydive and HeyClicky task benchmark](BENCHMARK.md). Run `python3 tests/parity.py` after building. The checks below isolate individual components and costs.
 
+## Tern 0.5.5
+
+2 January 2027, M4 Pro, macOS 27.3. This version came from a live session in which most requests went wrong.
+
+**A whole session, by voice.** `bash tests/session.sh` has a Mac voice read those requests into hands-free mode in place of the microphone, in Preview. The cases are in `tests/sessions/hands-free.tsv`, with other names in place of the real ones.
+
+| Voice | Right | What went wrong |
+| --- | ---: | --- |
+| Samantha | 9/10 | One letter heard twice in a spelled name |
+| Daniel | 7/10 | The made-up site name and the spelled name misheard |
+| Rishi | 7/10 | “New tab” heard as “new time”, and the spelled name |
+
+With the words as text, all ten are right. `bash tests/controller.sh` checks that.
+
+**Noticing the end of speech.** Tern used to call anything below −50 dBFS a pause. It now asks Silero VAD v6.3, which was already in the app for the recognizer. Recorded sentences with real noise, 5 to 20 dB below the voice, 18 mixes for each noise:
+
+| Noise | Loudness | Silero v6.3 | FireRedVAD |
+| --- | ---: | ---: | ---: |
+| Air conditioner | 0% | 100% | 100% |
+| Vacuum cleaner | 0% | 100% | 100% |
+| Typing | 39% | 100% | 100% |
+| Many people talking | 22% | 100% | 94% |
+| One person talking close by | 28% | 78% | 61% |
+
+The numbers are how often a pause was noticed within 2 s. TEN VAD was left out because its licence forbids competing uses. `tests/duplex.sh`, end of speech to a finished turn:
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Quiet room, median | 0.27 s | 0.24 s |
+| Quiet room, 90th percentile | 1.60 s | 0.28 s |
+| Fan 10 to 20 dB below the voice | 0.56 s | 0.25–0.30 s |
+| Someone talking next door, 20 dB below | 5.9 s | 3.0 s |
+| Sentences with a pause, cut in two | 3/20 | 2/20 |
+
+The detector costs 0.09 ms for each 32 ms of sound. Talk next door still gets into the request in most cases.
+
+**Unchanged.** Planning scores are the same as in 0.5.3. All other suites pass.
+
+Not checked: a real microphone or a real room, a real meeting, and the everyday tasks in real apps, which were last run with 0.5.3.
+
 ## Tern 0.5.4
 
 1 January 2027, M4 Pro, macOS 27.3. Planning scores are the same as in 0.5.3.

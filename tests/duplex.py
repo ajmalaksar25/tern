@@ -17,6 +17,9 @@ COMPLETE = ["Open Calculator", "Scroll down", "New tab", "Copy", "Open the Downl
 SPLIT = [("Open the calculator and then", "type hello"), ("Send a message to", "John"),
          ("Scroll down to the", "bottom of the page"), ("Open Safari and", "go to example dot com")]
 PAUSES = [500, 900, 1300]
+CASES = [("after", "build/duplex")]
+if os.environ.get("BEFORE"):
+    CASES.insert(0, ("before", "build/duplex-before"))
 
 def words(text):
     return re.findall(r"\w+", text.casefold().replace("’", "").replace("'", ""))
@@ -90,11 +93,8 @@ def turns():
           f"incomplete {sum(r['p'] <= .5 for r in no)}/{len(no)} judged right; inference median "
           f"{statistics.median(ms):.1f} ms, p95 {percentile(ms, .95):.1f} ms, load {probability[0]['load']:.0f} ms")
 
-    cases = [("after", "build/duplex", [])]
-    if os.environ.get("BEFORE"):
-        cases.insert(0, ("before", "build/duplex-before", []))
-    for label, binary, flags in cases:
-        results = live(binary, complete, *flags)
+    for label, binary in CASES:
+        results = live(binary, complete)
         delays, missing, extra, wrong = [], 0, 0, []
         for job, result in zip(complete, results):
             out = turns_of(result)
@@ -110,13 +110,51 @@ def turns():
               f"{missing} lost, {extra} split, {len(wrong)} differ from the script")
         if os.environ.get("VERBOSE"):
             print("  " + "\n  ".join(wrong))
-        results = live(binary, split, *flags)
+        results = live(binary, split)
         for pause in PAUSES:
             rows = [(j, r) for j, r in zip(split, results) if j["pause"] == pause]
             counts = [len(turns_of(r)) for _, r in rows]
             delays = [turns_of(r)[-1]["t"] - j["end"] for j, r in rows if turns_of(r)]
             print(f"{label}: {pause} ms pause mid-sentence, {sum(c > 1 for c in counts)}/{len(rows)} split, "
                   f"{sum(c == 0 for c in counts)} lost, last turn {statistics.median(delays):.2f} s after speech")
+
+def room():
+    """The same phrases with a fan, or people talking in the next room."""
+    rng = random.Random(2)
+    fan, last = [], 0
+    for _ in range(16000 * 6):
+        last = .9 * last + .1 * rng.uniform(-1, 1)
+        fan.append(last)
+    talk = samples(say("Fred", "So I told him that the whole thing was moved to next week, and then nobody called me back about it. "
+                       "We could ask at the front desk, or wait until they open again on Monday. I really do not mind either way.", "talk"))
+    talk = [(talk + talk)[i] for i in range(16000 * 6)]
+    def level(data):
+        loud = [x * x for x in data if x]
+        return (sum(loud) / len(loud)) ** .5
+    jobs = []
+    for voice in VOICES[:2]:
+        for i, phrase in enumerate(COMPLETE):
+            path = say(voice, phrase, f"{voice}-c{i}")
+            data = samples(path)
+            jobs.append({"user": str(path), "phrase": phrase, "end": .5 + bounds(data)[1], "userAt": .5, "level": level(data)})
+    for name, noise, below in [("a fan 20 dB below the voice", fan, 20), ("a fan 10 dB below", fan, 10), ("talk next door, 20 dB below", talk, 20)]:
+        path = OUT / f"room-{re.sub("[^a-z0-9]+", "-", name)}.wav"
+        peak = max(abs(x) for x in noise)
+        scaled = [x * 20000 / peak for x in noise]
+        save(path, scaled)
+        mixed = [j | {"echo": str(path), "echoAt": 0, "bargeStops": False, "gain": j["level"] / level(scaled) * 10 ** (-below / 20)} for j in jobs]
+        for label, binary in CASES:
+            delays, right, lost = [], 0, 0
+            for job, r in zip(mixed, live(binary, mixed)):
+                out = turns_of(r)
+                said = [e for e in out if e["t"] >= job["end"] - .3]
+                if not said:
+                    lost += 1
+                    continue
+                delays.append(said[0]["t"] - job["end"])
+                right += words(said[0]["text"]) == words(job["phrase"])
+            print(f"{name}, {label}: {right}/{len(jobs)} turns exactly the phrase, {lost} lost, "
+                  f"{statistics.median(delays):.2f} s after speech, p90 {percentile(delays, .9):.2f} s")
 
 def lone():
     singles = ["Stop", "Copy", "Click", "Save", "Undo", "Cancel", "Paste", "Yes", "No", "Done"]
@@ -132,10 +170,7 @@ def lone():
                 data[n] = .9 * data[n - 1] + .1 * data[n]
         save(OUT / f"noise{i}.wav", [0] * 8000 + data)
         noises.append({"user": str(OUT / f"noise{i}.wav")})
-    cases = [("after", "build/duplex")]
-    if os.environ.get("BEFORE"):
-        cases.insert(0, ("before", "build/duplex-before"))
-    for label, binary in cases:
+    for label, binary in CASES:
         heard, stops, delays = 0, 0, []
         for job, r in zip(jobs, live(binary, jobs)):
             word = singles[int(job["user"].rsplit("-w", 1)[1][:-4])]
@@ -232,5 +267,5 @@ def voice():
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    for name in sys.argv[1:] or ["turns", "words", "echo", "voice"]:
-        {"turns": turns, "words": lone, "echo": echo, "voice": voice}[name]()
+    for name in sys.argv[1:] or ["turns", "room", "words", "echo", "voice"]:
+        {"turns": turns, "room": room, "words": lone, "echo": echo, "voice": voice}[name]()

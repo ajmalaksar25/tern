@@ -155,6 +155,13 @@ func footprint() -> Double {
             _ = speech
             return
         }
+        if mode == "speech" {
+            // How likely each 32 ms of a file is speech, and what that costs.
+            let detector = try SpeechDetector(root: root), audio = try read(args[1]), start = CFAbsoluteTimeGetCurrent()
+            let p = stride(from: 0, through: audio.count - 512, by: 512).map { Double(detector.probability(Array(audio[$0..<$0 + 512]))) }
+            try send(["p": p, "ms": (CFAbsoluteTimeGetCurrent() - start) * 1000 / Double(max(1, p.count))])
+            return
+        }
         let loading = CFAbsoluteTimeGetCurrent()
         let turn = args.contains("--no-turn") ? nil : try SmartTurn(root: root)
         let loaded = (CFAbsoluteTimeGetCurrent() - loading) * 1000

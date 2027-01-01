@@ -72,12 +72,15 @@ import SwiftUI
     var pointerTolerance: PointerTolerance {
         didSet { defaults.set(pointerTolerance.rawValue, forKey: "pointerTolerance") }
     }
+    // Labs. Off unless the user turns it on.
+    var records: Bool { didSet { setting(records, "records") } }
+    static let recordings = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Tern/Recordings")
     var directOnly: Bool { didSet { setting(directOnly, "directOnly") } }
 
     fileprivate(set) var aliases: [String: String] {
         didSet { defaults.set(aliases, forKey: AppNames.preference) }
     }
-    fileprivate var terms: [String: String] {
+    fileprivate(set) var terms: [String: String] {
         didSet {
             defaults.set(terms, forKey: Vocabulary.preference)
             vocabulary = Vocabulary(terms)
@@ -100,6 +103,11 @@ import SwiftUI
         guard !key.isEmpty, !value.isEmpty else { return nil }
         terms[key] = value
         return "Remembered \(key) → \(value)"
+    }
+
+    // An address the user spelled out is one they will say again.
+    func remember(_ address: String) {
+        if terms[Vocabulary.key(address)] == nil { terms[Vocabulary.key(address)] = address }
     }
 
     fileprivate func saveWord() {
@@ -160,6 +168,7 @@ import SwiftUI
         accurate = defaults.object(forKey: "accurate") as? Bool ?? true
         pointerTolerance = PointerTolerance(rawValue: defaults.string(forKey: "pointerTolerance") ?? "") ?? .standard
         directOnly = defaults.bool(forKey: "directOnly")
+        records = defaults.bool(forKey: "records")
         let keep = defaults.bool(forKey: "keepHistory")
         keepHistory = keep
         history = keep ? Self.load("history", defaults) : []
@@ -828,6 +837,17 @@ private struct SettingsView: View {
                     Text("Includes typed and spoken commands. Turn off to erase saved history.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                Section("Labs") {
+                    Toggle("Record sessions for replay", isOn: $library.records)
+                    HStack {
+                        Text("For testing Tern. Keeps the sound and the outcome of each session on this Mac, including anyone else in the room. Experiments can change or disappear.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Show recordings") { NSWorkspace.shared.open(CommandLibrary.recordings) }
+                            .disabled(!FileManager.default.fileExists(atPath: CommandLibrary.recordings.path))
+                    }
                 }
             }
             .formStyle(.grouped)

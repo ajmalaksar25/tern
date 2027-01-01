@@ -16,6 +16,17 @@ struct IntentModel {
         return try answer.content.value(String.self, forProperty: "choice")
     }
 
+    // The microphone hears the whole room, and "open source software is useful" is not a command.
+    func meant(_ speech: String) async throws -> Bool {
+        try await decide("""
+            Decide whether speech is addressed to a Mac assistant.
+            computer: the speaker wants the Mac to do or show something now.
+            person: the speaker is talking to someone else or describing something.
+            "open my mail" computer. "we open at ten" person. "what is on this page" computer. "are you free tonight" person.
+            "write a note to Ann" computer. "the next one" computer. "I think he closed it" person.
+            """, "Speech: \(speech)", ["computer", "person"]) == "computer"
+    }
+
     var write: (String, [(name: String, use: String)]) async throws -> String = Planner.write
 
     // The address of a site known by name. Nil for anything the model isn't sure is a site.
@@ -167,18 +178,46 @@ extension Agent {
 
     static let ignored = "Ignored"
 
-    // Decide whether live speech was meant for the Mac. The microphone hears
-    // the whole room, and "open source software is useful" is not a command.
+    // Decide whether live speech was meant for the Mac.
     func addressed(_ goal: String, _ route: String) async throws -> Bool {
-        guard try route.isEmpty || (route.split(separator: " ").count > 3 && unknownApp(route)) else { return true }
-        return try await model.decide("""
-            Decide whether speech is addressed to a Mac assistant.
-            computer: the speaker wants the Mac to do or show something now.
-            person: the speaker is talking to someone else or describing something.
-            "open my mail" computer. "we open at ten" person. "what is on this page" computer. "are you free tonight" person.
-            "write a note to Ann" computer. "the next one" computer. "I think he closed it" person.
-            """, "Speech: \(goal)", ["computer", "person"]) == "computer"
+        guard try route.isEmpty || (route.split(separator: " ").count > 3 && unknownApp(route)), !Blood.asks(goal),
+              try Blood.destination(goal, model.names).isEmpty else { return true }
+        return try await model.meant(goal)
     }
+
+    // A route the grammar read in full needs no model when everything it names is there.
+    func needsPlan(_ route: String) throws -> Bool {
+        let rest = try route.components(separatedBy: "\n").filter { line in
+            if line.hasPrefix("open "), case .open(let name) = try desk.parse(line) { return try Blood.installed(name, model.names).isEmpty }
+            return true
+        }
+        if rest.isEmpty { return false }
+        if rest.count == 1, route == rest[0], route.hasPrefix("@name ") { return try !visible(route) }
+        return try Blood.turnPath(rest.joined(separator: "\n")) == "plan"
+    }
+
+    // "Text edit" under the name it is installed as.
+    func proper(_ route: String) throws -> String {
+        try route.components(separatedBy: "\n").map { line in
+            guard line.hasPrefix("open "), case .open(let name) = try desk.parse(line), Web.link(name) == nil, !name.contains("/") else { return line }
+            let app = try Blood.installed(name, model.names)
+            return app.isEmpty ? line : "open " + Web.quoted(app)
+        }.joined(separator: "\n")
+    }
+
+    // One control in front has that very name.
+    private func visible(_ line: String) throws -> Bool {
+        let parts = line.split(separator: " ", maxSplits: 2)
+        guard parts.count == 3, let label = try? JSONDecoder().decode(String.self, from: Data(parts[2].utf8)) else { return false }
+        return controls(named: label) == 1
+    }
+
+    private func controls(named label: String) -> Int {
+        _ = desk.scan()
+        return desk.screen.entries.values.filter { $0.actionable && $0.name?.caseInsensitiveCompare(label) == .orderedSame }.count
+    }
+
+    func onScreen(_ label: String) -> Bool { controls(named: label) > 0 }
 
     // Blood provides the tool bindings. The model plans with tool names, so it
     // never retypes the user's literal text, addresses, or numeric element IDs.

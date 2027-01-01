@@ -1,6 +1,23 @@
 # Using Tern
 
-Open **Settings → Permissions** in Tern. **Request access** asks macOS for permission. **Allowed ↗** opens that permission’s pane. Right-click either button to open System Settings directly. Reopen Tern if a change hasn’t taken effect.
+## Permissions
+
+Open **Settings → Permissions** and choose **Set up**. Tern opens the right page of System Settings for each permission that’s missing, keeps the steps on top of it and moves on once the switch is on. macOS has no way for an app to grant these itself, or all in one click.
+
+| Permission | Why |
+| --- | --- |
+| Microphone | Hear you while you talk or use Live |
+| Control apps | Read, press and type for you, and stop when you take over |
+| Screen Recording | See pictures and video on screen |
+
+**If macOS keeps asking about each app.** Since macOS 27.3, an app can control every app or only the ones you pick. With only some picked, macOS asks about each new one. Choose **Allow every app** in Permissions, or do it by hand:
+
+1. Open **System Settings → Privacy & Security → System & App Protection Override**.
+2. If Tern is in the list, select it and click **−**.
+3. Click **+** and choose Tern.
+4. Choose **Override System Protections**, click **OK** on every line, then **Allow**.
+
+To keep Tern to some apps, pick **Choose Apps** instead and set each one to **Always**. Tern then asks before it uses another app and waits for your answer. Choose **Show** if the question is hidden. If you answered **Not Now** before, macOS may not ask again, and Tern says it isn’t allowed. With only some apps allowed, Tern can’t list the tabs of the others, and only the pointer, **Esc** and **Stop** interrupt it.
 
 ## Keeping permissions across builds
 

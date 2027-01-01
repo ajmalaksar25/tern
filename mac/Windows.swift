@@ -19,7 +19,6 @@ struct OpenWindow {
     var row: String { "\(app.localizedName ?? ""): \(title)" }
 
     static func list() -> [OpenWindow] {
-        guard AXPermission.trusted else { return [] }
         let apps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
         }
@@ -47,6 +46,7 @@ struct OpenWindow {
     }
 
     static func of(_ app: NSRunningApplication) -> [OpenWindow] {
+        guard Access.allowed(app.processIdentifier) else { return [] }
         let root = AXNode.application(pid: app.processIdentifier)
         AXUIElementSetMessagingTimeout(root.element, 0.25)
         return root.allWindows.flatMap { window -> [OpenWindow] in
@@ -90,12 +90,14 @@ extension Agent {
         guard let target = OpenWindow.list().first(where: { $0.row == row }) else { throw Problem("\(row) is no longer open.") }
         let app = target.app
         guard app.activate() else { throw Problem("Couldn’t bring \(app.localizedName ?? "the app") forward.") }
-        let deadline = ContinuousClock.now + .seconds(3)
+        var deadline = ContinuousClock.now + .seconds(3)
         func pause() async throws {
             guard ContinuousClock.now < deadline else { throw Problem("Couldn’t bring \(target.title) forward.") }
             try await Task.sleep(for: .milliseconds(50))
         }
         while Apps.frontmost?.processIdentifier != app.processIdentifier { try await pause() }
+        try await desk.admit()
+        deadline = ContinuousClock.now + .seconds(3)
         // A window on another Space can be read only now.
         var found = target
         while found.window == nil {
@@ -126,6 +128,7 @@ extension Desktop {
     static func chord(_ keys: [String]) -> String { Set(keys.map { $0 == "backspace" ? "delete" : $0 }).sorted().joined(separator: "+") }
 
     private static func shortcuts(of pid: pid_t) -> [String: String] {
+        guard Access.allowed(pid) else { return [:] }
         let root = AXNode.application(pid: pid)
         AXUIElementSetMessagingTimeout(root.element, 0.5)
         guard let bar = root.attr(kAXMenuBarAttribute) else { return [:] }

@@ -180,7 +180,7 @@ extension Agent {
         case "@save": return try await save(text())
         case "@submit":
             if preview { return "Would start the search" }
-            _ = desk.observe()
+            _ = try await desk.observe()
             if let id = Int(try Blood.match("Search Button", desk.screen.labels)) { return try await desk.perform(.pressElement(n: id)) }
             return try await desk.perform(.press(keys: ["return"]))
         case "@scroll": return try await desk.perform(desk.parse(Blood.plan("scroll \(rest)", desk.pointer.x, desk.pointer.y)))
@@ -308,13 +308,13 @@ extension Agent {
             }
         }
         let name = desk.command(for: ["cmd", "v"]) ?? "Paste", undo = desk.command(for: ["cmd", "z"]) ?? "Undo"
-        func last() throws -> String { try commands().first { $0.title.hasPrefix(undo.components(separatedBy: " ")[0]) }.map { "\($0.title) \($0.node.enabled)" } ?? "" }
-        let before = try last()
-        guard let command = try commands().first(where: { $0.title == name }), command.node.enabled else { return nil }
+        func last() async throws -> String { try await commands().first { $0.title.hasPrefix(undo.components(separatedBy: " ")[0]) }.map { "\($0.title) \($0.node.enabled)" } ?? "" }
+        let before = try await last()
+        guard let command = try await commands().first(where: { $0.title == name }), command.node.enabled else { return nil }
         try await desk.observing { guard command.node.perform(kAXPressAction) else { throw Problem("\(name) didn’t respond.") } }
         // Its Undo command now names what just happened.
         let deadline = ContinuousClock.now + .seconds(2)
-        while try last() == before {
+        while try await last() == before {
             guard ContinuousClock.now < deadline else { return "pasted" }
             try await Task.sleep(for: .milliseconds(60))
         }
@@ -332,9 +332,11 @@ extension Agent {
         if desk.mode == .dryRun { return "Would open \(said)" }
         let how = NSWorkspace.OpenConfiguration()
         how.activates = desk.mode == .drive
-        func titles(_ pid: pid_t?) -> [String] { pid.map { AXNode.application(pid: $0).allWindows.map(\.title).filter { !$0.isEmpty }.sorted() } ?? [] }
+        func titles(_ pid: pid_t?) -> [String] { pid.flatMap { Access.allowed($0) ? $0 : nil }.map { AXNode.application(pid: $0).allWindows.map(\.title).filter { !$0.isEmpty }.sorted() } ?? [] }
         let before = titles(NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }?.processIdentifier)
         let running = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: how)
+        // Its window can be checked only in an app Tern may read.
+        guard Access.allowed(running.processIdentifier) else { desk.answered = true; return "Opened \(said)" }
         // The window carries the file, its name, or a title of its own that wasn't there before.
         let stem = url.deletingPathExtension().lastPathComponent, root = AXNode.application(pid: running.processIdentifier)
         let deadline = ContinuousClock.now + .seconds(5)
@@ -349,8 +351,8 @@ extension Agent {
     }
 
     // Every command in the app's menu bar, without opening a menu.
-    private func commands() throws -> [(path: String, title: String, node: AXNode)] {
-        guard AXPermission.trusted else { throw Problem(Desktop.permissionMessage) }
+    private func commands() async throws -> [(path: String, title: String, node: AXNode)] {
+        try await desk.admit()
         if let stuck = desk.executor.elementApp().flatMap(Desktop.silent) { throw Problem(stuck) }
         guard let pid = desk.executor.elementApp(), let value = AXNode.application(pid: pid).attr(kAXMenuBarAttribute) else { throw Problem("This app has no menu bar.") }
         var items = [(path: String, title: String, node: AXNode)]()
@@ -369,7 +371,7 @@ extension Agent {
     }
 
     private func menu(_ name: String) async throws -> String {
-        let items = try commands()
+        let items = try await commands()
         let wanted = name.replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "")
         let rows = items.enumerated().map { "\($0)\t\($1.title.replacingOccurrences(of: "…", with: ""))" }.joined(separator: "\n")
         var pick = Int(try Blood.match(wanted, rows))
@@ -398,12 +400,13 @@ extension Agent {
             throw Problem("\(folder.lastPathComponent) already has \(name). Nothing was saved.")
         }
         guard let pid = desk.executor.elementApp() else { throw Problem("Which window should I save?") }
+        try await desk.admit()
         let app = AXNode.application(pid: pid)
         func window() -> AXNode? { app.attr(kAXFocusedWindowAttribute).map { AXNode($0 as! AXUIElement) } }
         func panel() -> AXNode? { window().flatMap { w in w.role == "AXSheet" ? w : w.children.first { $0.role == "AXSheet" } ?? (w.subrole == "AXDialog" ? w : nil) } }
         // A web page or a script is plain text. An editor of styled text may first have to drop the styles.
         if let type = UTType(filenameExtension: (name as NSString).pathExtension), type.conforms(to: .text), !type.conforms(to: .rtf),
-           let plain = try commands().first(where: { $0.title == "Make Plain Text" && $0.node.enabled }) {
+           let plain = try await commands().first(where: { $0.title == "Make Plain Text" && $0.node.enabled }) {
             try await desk.observing { _ = plain.node.perform(kAXPressAction) }
             if panel() != nil { _ = try await desk.perform(.press(keys: ["return"])) }
         }

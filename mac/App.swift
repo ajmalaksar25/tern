@@ -31,7 +31,7 @@ import Carbon
     static func cli(_ args: [String]) async throws {
         var a = args
         if a.first == "doctor" {
-            print("Accessibility \(AXPermission.trusted), screen \(CGPreflightScreenCaptureAccess()), input \(CGPreflightListenEventAccess()), microphone \(MicStreamer.permission.rawValue), planner \(SystemLanguageModel.default.availability)")
+            print("Control \(Access.everywhere ? "every app" : AXPermission.trusted ? "some apps" : "off"), screen \(CGPreflightScreenCaptureAccess()), microphone \(MicStreamer.permission.rawValue), planner \(SystemLanguageModel.default.availability)")
             return
         }
         if a.first == "bench" {
@@ -131,8 +131,11 @@ import Carbon
     private var turn = UUID()
     private var held = false
     private var monitoring = false
+    private var pointer: Any?
+    private var escape: Timer?
     // A send, delete or payment waiting for a yes or no.
-    private struct Question { let title, detail, verb: String; var reply: CheckedContinuation<Bool, Never>? }
+    // macOS asking about an app waits in its own window, so there yes only brings that window forward.
+    private struct Question { let title, detail, verb: String; var reply: CheckedContinuation<Bool, Never>?; var access = false }
     private var asking: Question?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -244,7 +247,8 @@ import Carbon
         hud.answer = { [weak self] in self?.answer($0) }
         registerShortcuts()
         hud.update(.idle)
-        library.show("Home")
+        // Without these two nothing works yet.
+        library.show(AXPermission.trusted && MicStreamer.permission != .notDetermined ? "Home" : "Permissions")
     }
 
     @objc private func trackFocus(_ notification: Notification) {
@@ -364,7 +368,27 @@ import Carbon
 
     private func monitor() {
         tap.tolerance = library.pointerTolerance.effective(for: mode)
-        if !monitoring && (CGPreflightListenEventAccess() || AXPermission.trusted) { monitoring = tap.start() }
+        guard !monitoring else { return }
+        monitoring = Access.everywhere && tap.start()
+        if !monitoring { listen() }
+    }
+
+    // macOS sends the tap nothing while only some apps are allowed. The pointer and the state of Esc need no permission.
+    private func listen() {
+        monitoring = true
+        let clock = SessionClock()
+        pointer = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp,
+                                                               .leftMouseDragged, .rightMouseDragged, .scrollWheel]) { [weak self] event in
+            guard let event = event.cgEvent, let seen = UserInputTap.observe(event.type, event, time: clock.now()) else { return }
+            self?.tap.handle(seen)
+        }
+        var down = false
+        escape = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+            let own = InterruptiblePoster.escaped.map { ContinuousClock.now - $0 < .milliseconds(250) } ?? false
+            let now = !own && CGEventSource.keyState(.hidSystemState, key: 53)
+            defer { down = now }
+            if now && !down { MainActor.assumeIsolated { self?.tap.onEscape?() } }
+        }
     }
 
     @objc private func toggleLive() {
@@ -382,8 +406,13 @@ import Carbon
             mic = nil
         }
         guard MicStreamer.permission == .authorized else {
-            if asking == nil { failure("Allow microphone access in Settings, then try again.") }
-            AVCaptureDevice.requestAccess(for: .audio) { _ in }
+            guard MicStreamer.permission == .notDetermined else {
+                if asking == nil { failure("Tern can’t use the microphone. Choose Permissions in Tern’s menu to change that.") }
+                return
+            }
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] allowed in
+                DispatchQueue.main.async { if allowed, continuous { self?.startListening(continuous: true) } }
+            }
             return
         }
         live = continuous
@@ -463,7 +492,27 @@ import Carbon
         }
         guard yes, turn == id else { return false }
         hud.update(.working, verb, detail, live: live)
-        // The hand that answered is still on the mouse or the keys.
+        await settled()
+        asking = nil
+        return turn == id
+    }
+
+    // macOS is asking about an app. Only the user can answer, so wait and say so.
+    private func access(_ id: UUID, _ app: String?, _ text: String) async {
+        guard turn == id, worker != nil else { return }
+        if let app {
+            asking = Question(title: "macOS is asking about \(app)", detail: "Allow it there and Tern carries on", verb: "Show", access: true)
+            showQuestion()
+            if live { Voice.shared.say("macOS is asking if I can control \(app).") }
+        } else if asking?.access == true {
+            hud.update(.working, text, mode.rawValue, live: live)
+            await settled()
+            if turn == id { asking = nil }
+        }
+    }
+
+    // The hand that answered is still on the mouse or the keys.
+    private func settled() async {
         var last = NSEvent.mouseLocation
         for _ in 0..<20 {
             try? await Task.sleep(for: .milliseconds(100))
@@ -471,8 +520,6 @@ import Carbon
             if now == last && keys.isEmpty { break }
             last = now
         }
-        asking = nil
-        return turn == id
     }
 
     private func showQuestion() {
@@ -483,6 +530,7 @@ import Carbon
 
     private func answer(_ yes: Bool) {
         guard let question = asking else { return }
+        if question.access, yes { Access.showBox(); return }
         guard let reply = question.reply else {
             // Yes was said a moment ago and nothing has gone out yet.
             if !yes { interrupt(.escape); hud.update(live ? .listening : .idle, live ? "Listening" : "", live: live) }
@@ -581,6 +629,7 @@ import Carbon
             agent.listening = handsFree
             if handsFree { agent.desk.say = { Voice.shared.say($0) } }
             agent.desk.confirm = { [weak self] what, detail, app in await self?.ask(id, what, detail, app) ?? false }
+            agent.desk.onAccess = { [weak self] app in await self?.access(id, app, text) }
             agent.desk.onAction = { [weak self] action, point in
                 DispatchQueue.main.async {
                     guard let self, self.turn == id, self.worker != nil else { return }
@@ -636,7 +685,11 @@ import Carbon
     }
 
     private func stopMonitoring() {
-        if monitoring { tap.stop(); monitoring = false }
+        guard monitoring else { return }
+        tap.stop()
+        if let pointer { NSEvent.removeMonitor(pointer) }
+        escape?.invalidate()
+        (pointer, escape, monitoring) = (nil, nil, false)
     }
 
     private func interrupt(_ reason: CommandLibrary.Interruption = .replaced) {

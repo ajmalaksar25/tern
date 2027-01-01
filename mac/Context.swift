@@ -6,7 +6,7 @@ import FreefallCore
 // needs it, used for that request, and never stored or sent anywhere.
 extension Desktop {
     func context(into scene: inout Scene) {
-        guard AXPermission.trusted, let pid = screen.pid, let window = screen.window else { return }
+        guard let pid = screen.pid, Access.allowed(pid), let window = screen.window else { return }
         let root = AXNode.application(pid: pid)
         scene.title = Self.line(window.title)
         scene.browsing = NSRunningApplication(processIdentifier: pid)?.bundleURL.map(Web.isBrowser) ?? false

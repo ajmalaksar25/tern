@@ -1,7 +1,11 @@
 // Compiled in App.swift to exercise the same panel and callbacks.
 // Inject final transcripts without opening the microphone.
 @main struct ControllerChecks {
-    static let suite = "local.tern.controller.\(UUID())"
+    static let suite: String = {
+        let name = "local.tern.controller-test"
+        UserDefaults.standard.removePersistentDomain(forName: name)
+        return name
+    }()
     @MainActor static func main() async throws { try await MenuController.checkInput() }
 }
 
@@ -116,6 +120,29 @@ extension MenuController {
             precondition(got.yes == yes && got.kept == kept && menu.asking == nil, "\(name): \(got)")
         }
         menu.stop()
+        // While macOS asks about an app, reaching for its window is not taking over, and only Show, Stop or a new request do anything.
+        let box = Access.box
+        defer { Access.box = box }
+        for (name, act, goes) in [("nothing", {}, true), ("show", { menu.hud.answer?(true) }, true), ("room noise", { menu.spoken("Yes.") }, true),
+                                  ("cancel", { menu.hud.answer?(false) }, false), ("a new request", { menu.spoken("Open Calculator") }, false)] as [(String, () -> Void, Bool)] {
+            menu.stop()
+            var looked = 0
+            Access.box = { looked += 1; return nil }
+            let id = UUID()
+            menu.turn = id
+            menu.worker = Task.detached { try? await Task.sleep(for: .seconds(20)); return SessionMemory() }
+            await menu.access(id, "Notes", "Write a note")
+            precondition(menu.hud.phase == .confirm && menu.hud.title == "macOS is asking about Notes" && menu.hud.verb == "Show")
+            for x in stride(from: 0.0, to: 400, by: 40) {
+                menu.tap.handle(ObservedInput(kind: .mouseMove, keyCode: nil, userData: 0, time: x / 400, x: x, y: x, flags: nil))
+            }
+            act()
+            precondition((menu.turn == id) == goes && (looked > 0) == ["show", "room noise"].contains(name), name)
+            await menu.access(id, nil, "Write a note")
+            precondition(menu.asking == nil && (!goes || menu.hud.phase == .working && menu.hud.title == "Write a note"), name)
+        }
+        menu.stop()
+        print("A question from macOS pauses the task until the user has answered it")
         print("A send waits for a yes by button, key or voice, and nothing else counts as one")
         if ProcessInfo.processInfo.environment["WITH_MODEL"] == "1" {
             menu.stop()

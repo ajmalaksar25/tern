@@ -167,7 +167,7 @@ extension Agent {
     // has a timeline will do.
     func moment(_ what: String, _ goal: String) async throws -> String {
         if desk.mode == .dryRun { return "Would look through the video for \(what)" }
-        _ = desk.observe()
+        _ = try await desk.observe()
         let deadline = ContinuousClock.now + desk.patience
         func video() -> (URL, AXNode)? {
             guard let file = desk.video, let slider = desk.screen.window.flatMap(Self.timeline) else { return nil }
@@ -176,7 +176,7 @@ extension Agent {
         var found = video()
         while found == nil, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
-            _ = desk.observe()
+            _ = try await desk.observe()
             found = video()
         }
         // Not a video after all. Work from the screen.

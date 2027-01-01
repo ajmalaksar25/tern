@@ -30,12 +30,75 @@ import FreefallClient
         job.cancel()
         do { _ = try await job.value; fatalError("Completed cancelled job") } catch is CancellationError {}
         precondition(actions.isEmpty)
+        panels()
+        try await permissions()
         try await sessions()
         try testBoard()
         try await launches()
         try await automatic()
         try await navigation()
         print("Event cancellation, drag cleanup, workflows, repeat and launches passed")
+    }
+
+    // macOS may allow some apps and ask about the rest. Its answers are played back here; the real question never appears.
+    static func permissions() async throws {
+        let real = (Access.check, Access.box)
+        defer { (Access.check, Access.box) = real }
+        var asked = [String](), told = [String?](), allowed = false, shown = false
+        Access.check = { bundle, ask in
+            if ask { asked.append(bundle ?? "all") }
+            return bundle != nil && allowed
+        }
+        Access.box = { shown ? NSRunningApplication.current : nil }
+        let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }!.processIdentifier
+        func desk(_ mode: InputMode) -> Desktop {
+            let desk = Desktop(mode, "com.apple.finder")
+            desk.onAccess = { told.append($0) }
+            return desk
+        }
+        // Looking around, previews and opening an app ask nothing.
+        precondition(desk(.guide).scan().contains("isn’t allowed to read this app"))
+        _ = try await desk(.dryRun).observe()
+        do { _ = try await desk(.dryRun).named(#"@name click "Recents""#); fatalError("Found a control it can’t see") }
+        catch { precondition(error.localizedDescription == Access.refused("Finder")) }
+        try await desk(.drive).ready()
+        precondition(OpenWindow.of(NSRunningApplication(processIdentifier: finder)!).isEmpty && asked.isEmpty && told.isEmpty)
+        // One question, a wait for its answer, then on with the task.
+        let start = ContinuousClock.now
+        Task { try? await Task.sleep(for: .milliseconds(300)); shown = true; try? await Task.sleep(for: .milliseconds(500)); allowed = true; shown = false }
+        try await desk(.guide).admit()
+        precondition(asked == ["com.apple.finder"] && told == ["Finder", nil] && ContinuousClock.now - start >= .milliseconds(750))
+        try await desk(.guide).admit()
+        precondition(asked.count == 1)
+        // Turned down, never shown, or stopped while it waits.
+        for (name, appears, cancels, limit) in [("refused", true, false, 2.0), ("no window", false, false, 3.6), ("stopped", true, true, 0.6)] {
+            (allowed, shown, asked, told) = (false, appears, [], [])
+            let start = ContinuousClock.now
+            let job = Task { try await desk(.guide).admit() }
+            Task { try? await Task.sleep(for: .milliseconds(300)); if cancels { job.cancel() } else { shown = false } }
+            do { try await job.value; fatalError("\(name) was let through") }
+            catch is CancellationError { precondition(cancels, name) }
+            catch { precondition(!cancels && error.localizedDescription == Access.refused("Finder"), "\(name): \(error)") }
+            precondition(asked.count == 1 && told == (appears ? ["Finder", nil] : []) && ContinuousClock.now - start < .seconds(limit), "\(name) \(ContinuousClock.now - start)")
+        }
+        print("macOS’s question about an app is asked once, waited for and never triggered by just looking")
+    }
+
+    // A menu bar app's tooltip is not an open panel; its menu and its window under the menu bar are.
+    static func panels() {
+        let top = CGDisplayBounds(CGMainDisplayID())
+        func found(_ windows: (pid: pid_t, level: CGWindowLevel, height: CGFloat)...) -> pid_t? {
+            Desktop.panel(windows.map { window in
+                let rect = CGRect(x: top.minX + 200, y: top.minY + 30, width: 128, height: window.height)
+                return [kCGWindowOwnerPID as String: window.pid, kCGWindowLayer as String: Int(window.level),
+                        kCGWindowAlpha as String: 1.0, kCGWindowBounds as String: rect.dictionaryRepresentation]
+            }) { _ in ("test.extra", true) }
+        }
+        let menu = CGWindowLevelForKey(.popUpMenuWindow), status = CGWindowLevelForKey(.statusWindow)
+        precondition(found((900001, menu + 2, 21)) == nil)
+        precondition(found((900001, menu, 200)) == 900001 && found((900001, status, 200)) == 900001)
+        precondition(found((900001, menu + 2, 21), (900002, menu, 200)) == 900002)
+        print("A tooltip under the menu bar isn’t taken for an open panel")
     }
 
     static func sessions() async throws {

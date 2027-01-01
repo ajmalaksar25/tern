@@ -2,6 +2,37 @@
 
 Start with the [Skydive and HeyClicky task benchmark](BENCHMARK.md). Run `python3 tests/parity.py` after building. The checks below isolate individual components and costs.
 
+## Tern 0.5.4
+
+1 January 2027, M4 Pro, macOS 27.3. Planning scores are the same as in 0.5.3.
+
+**Permissions.** macOS 27.3 can limit an app to some apps and ask about each of the others. Checked on a Mac where Tern was limited to 90 apps:
+
+| Situation | Result |
+| --- | --- |
+| Opening an app, looking around, previews | macOS asks nothing |
+| Using an app that hasn’t been answered yet | One question, on screen after 0.6 s and in front of every window |
+| Using an app that was turned down before | macOS doesn’t ask again. Tern says it isn’t allowed after 3 s |
+| The pointer and **Esc** while a task runs | Both stop it, also with only some apps allowed |
+
+`bash tests/interruption.sh` covers waiting for the answer, a no, no question at all and stopping meanwhile. It also checks that a leftover tooltip under the menu bar isn’t taken for an open menu, which sent commands to the wrong app.
+
+**Smaller planning models.** None under 400 MB comes close to Apple’s built-in one, on the same 103 plans as below:
+
+| Model | File | Correct | Median |
+| --- | ---: | ---: | ---: |
+| Apple, built in | – | 87 | 1.33 s |
+| Qwen3.5-0.8B, 3-bit | 398 MB | 33 | 0.25 s |
+| Bonsai-1.7B, 1-bit | 248 MB | 31 | 0.24 s |
+| LFM2.5-350M, 8-bit | 379 MB | 29 | 0.23 s |
+| Needle 3 | 35 MB | 21 | 0.91 s |
+| LFM2.5-230M, 8-bit | 247 MB | 13 | 0.10 s |
+| FunctionGemma 270M | 292 MB | 11 | 0.59 s |
+
+They mostly press the wrong control when the words differ from its name. None was fine-tuned.
+
+Not checked: answering macOS’s question, and the steps in System Settings from start to finish.
+
 ## Tern 0.5.3
 
 31 December 2026, M4 Pro, macOS 27.3.

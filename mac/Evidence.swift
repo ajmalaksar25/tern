@@ -79,6 +79,39 @@ final class Watcher {
 }
 
 extension Desktop {
+    // Returns once Tern may read and control the app. macOS puts its question to the user, and only they can answer it.
+    func admit(_ id: pid_t? = nil) async throws {
+        guard mode != .dryRun, let pid = id ?? executor.elementApp(), !Access.allowed(pid),
+              let app = NSRunningApplication(processIdentifier: pid) else { return }
+        let name = app.localizedName ?? "this app"
+        guard let bundle = app.bundleIdentifier else { throw Problem(Access.refused(name)) }
+        _ = Access.check(bundle, true)
+        var shown = false, quiet = ContinuousClock.now
+        do {
+            while !Access.allowed(pid) {
+                try await Task.sleep(for: .milliseconds(150))
+                if Access.box() != nil {
+                    if !shown { shown = true; await onAccess?(name); Access.showBox() }
+                    quiet = .now
+                // The window closes just before the answer counts. For an app the user turned down it never comes.
+                } else if ContinuousClock.now - quiet > .seconds(shown ? 1 : 3) { throw Problem(Access.refused(name)) }
+            }
+            if mode == .drive, id == nil {
+                let deadline = ContinuousClock.now + .seconds(3)
+                while executor.elementApp() != pid {
+                    guard !app.isTerminated, ContinuousClock.now < deadline else { throw Problem("\(name) is no longer in front.") }
+                    app.activate()
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+        } catch {
+            if shown { await onAccess?(nil) }
+            throw error
+        }
+        if shown { await onAccess?(nil) }
+        try Task.checkCancellation()
+    }
+
     func watch(_ pid: pid_t) -> Watcher {
         if let watcher, watcher.pid == pid { return watcher }
         watcher?.stop()
@@ -90,6 +123,7 @@ extension Desktop {
     // Run one action and learn whether the app answered it.
     func observing<T>(_ target: AXNode? = nil, _ body: () async throws -> T) async throws -> T {
         guard mode == .drive || mode == .background, let pid = executor.elementApp() else { return try await body() }
+        try await admit()
         // Loading something big can keep an app busy for a moment.
         if Self.silent(pid) != nil, Self.silent(pid) != nil, let stuck = Self.silent(pid) { throw Problem(stuck) }
         let watcher = watch(pid)
@@ -100,7 +134,7 @@ extension Desktop {
         answered = executor.elementApp() != pid || Evidence(pid, target: target) != before
         if !answered, signalled, !labels.isEmpty {
             // The click may have changed the page around it. Compare what is listed.
-            _ = observe()
+            _ = scan()
             answered = screen.labels != labels
         }
         return result
@@ -112,8 +146,10 @@ extension Desktop {
         let start = ContinuousClock.now
         while ContinuousClock.now - start < .seconds(3) {
             try Task.checkCancellation()
-            if !AXNode.application(pid: app.processIdentifier).windows.isEmpty { return }
-            if app.isFinishedLaunching, ContinuousClock.now - start > .milliseconds(700) { return }
+            // Opening an app needs no look inside it.
+            let allowed = Access.allowed(app.processIdentifier)
+            if allowed, !AXNode.application(pid: app.processIdentifier).windows.isEmpty { return }
+            if app.isFinishedLaunching, !allowed || ContinuousClock.now - start > .milliseconds(700) { return }
             try await Task.sleep(for: .milliseconds(30))
         }
     }

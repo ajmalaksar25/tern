@@ -362,7 +362,7 @@ final class Agent {
             lines = try Blood.plan(String(goal[..<marker.lowerBound]), p.x, p.y)
             verify = !lines.isEmpty
             if verify, desk.mode != .dryRun {
-                _ = desk.observe()
+                _ = try await desk.observe()
                 let existing = try Blood.completed(goal, desk.screen.text)
                 if !existing.isEmpty {
                     memory.begin(goal, steps: [])
@@ -375,7 +375,7 @@ final class Agent {
         if !raw, !forcePlanner, !verify, canPlan, !needsScreen(goal), try pointsAtScreen(lines) { lines = "" }
         // "Go to the part where" sounds like opening something, until a video is in front.
         if !raw, !forcePlanner, !verify, canPlan, !lines.isEmpty, Planner.moment(goal, video: true) {
-            _ = desk.observe()
+            _ = try await desk.observe()
             if Planner.moment(goal, video: desk.video != nil) { lines = "" }
         }
         // One app, site or address is looked up, not planned.
@@ -454,7 +454,7 @@ final class Agent {
             }
             if step == "@verify" {
                 if desk.mode != .dryRun {
-                    _ = desk.observe()
+                    _ = try await desk.observe()
                     result = try Blood.completed(goal, desk.screen.text)
                     guard !result.isEmpty else { throw Problem("The requested result is not visible in this window.") }
                     unverified = false
@@ -463,11 +463,11 @@ final class Agent {
                 sent(step)
                 continue
             }
-            if step == "@read" { result = desk.observe(); sent(step); report(result); continue }
+            if step == "@read" { result = try await desk.observe(); sent(step); report(result); continue }
             let line: String
             var resolvedApp: String?
             if step.hasPrefix("@reference ") || step.hasPrefix("@current ") || step.hasPrefix("@ordinal ") {
-                _ = desk.observe()
+                _ = try await desk.observe()
                 let arg = String(step.drop(while: { $0 != " " }).dropFirst())
                 let ordinal = step.hasPrefix("@ordinal ")
                 let id: Int
@@ -481,7 +481,7 @@ final class Agent {
                 line = try desk.targetLine(ordinal ? "click" : arg, id)
                 memory.target = desk.screen.reference(id)
             } else if step.hasPrefix("@search ") {
-                _ = desk.observe()
+                _ = try await desk.observe()
                 let id = try Blood.match("Search TextField", desk.screen.labels)
                 guard let field = Int(id) else { throw Problem("Could not identify a unique Search field") }
                 if desk.mode != .dryRun, desk.mode != .guide, let entry = desk.screen.entries[field],
@@ -500,7 +500,7 @@ final class Agent {
                 catch let failure as Problem { line = try await resolveControl(failure) }
             } else { line = step }
             let command = try desk.parse(line, correctNames: !raw)
-            if command.element != nil && desk.screen.entries.isEmpty { _ = desk.observe() }
+            if command.element != nil && desk.screen.entries.isEmpty { _ = try await desk.observe() }
             // Only the planner's own clicks continue into what they open.
             let before = (step.hasPrefix("@name click ") || step.hasPrefix("@pick ")) && index == steps.count - 1 ? Set(desk.screen.entries.values.compactMap(\.name)) : nil
             let referenced = command.element.flatMap { desk.screen.reference($0) } ?? (step.hasPrefix("@name ") ? desk.namedReference : nil)
@@ -540,7 +540,7 @@ final class Agent {
         let deadline = ContinuousClock.now + .seconds(3)
         repeat {
             try Task.checkCancellation()
-            _ = desk.observe()
+            _ = try await desk.observe()
             guard desk.screen.pid == pid else { throw Problem("Search window changed.") }
             if let id = try? desk.screen.ordinal(position, after: nil),
                let item = desk.screen.entries[id], item.snapshot.name.localizedCaseInsensitiveContains(query) {
@@ -600,7 +600,7 @@ final class Agent {
     // No persistent model session or background screenshot loop. Request a
     // single action against the latest AX snapshot, then observe again.
     func describe(_ goal: String) async throws -> String {
-        let labels = desk.observe()
+        let labels = try await desk.observe()
         let rows = labels.split(separator: "\n")
         let facts = rows.compactMap { row -> String? in
             guard let split = row.range(of: " StaticText ") else { return nil }
@@ -642,7 +642,7 @@ final class Agent {
     // Plan a lesson in a single generation. A Guide overlay does not change
     // the underlying screen, so waiting for the app to change would stall.
     private func teach(_ goal: String) async throws -> String {
-        _ = desk.observe()
+        _ = try await desk.observe()
         // Bind the model's choice to a named action, not a bare row number
         // among unrelated page text. Identically named controls stay distinct.
         var controls = [String: Int]()
@@ -719,7 +719,7 @@ final class Agent {
         if let marker = request.range(of: "done when "),
            ["check", "verify", "confirm"].contains(request.split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""),
            !request[..<marker.lowerBound].contains(" then ") {
-            _ = desk.observe()
+            _ = try await desk.observe()
             let match = try Blood.completed(goal, desk.screen.text)
             guard !match.isEmpty else { throw Problem("The requested status is not visible in this window.") }
             report(match)
@@ -744,13 +744,12 @@ final class Agent {
         let board = wantsBoard || conversation.contains("@board ")
         while true {
             try Task.checkCancellation()
-            var screen = desk.observe()
+            var screen = try await desk.observe()
             if !last.isEmpty && goal.localizedCaseInsensitiveContains("done when ") && screen == lastScreen {
                 try await Task.sleep(for: .milliseconds(250))
-                screen = desk.observe()
+                screen = try await desk.observe()
             }
             if board { screen += "\n" + (await Board.shared.summary) }
-            if !AXPermission.trusted { screen += "\nNo Accessibility permission. " + Desktop.permissionMessage }
             let matched = try Blood.completed(goal, desk.screen.text)
             if !matched.isEmpty { report(matched); return matched }
             let prompt = "\(conversation)\nCurrent screen:\n\(screen)\nAlready performed: \(history)\nRemaining user goal: \(remaining)\nFeedback: \(recovery)\nIf fulfilled, choose done."

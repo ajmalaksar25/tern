@@ -281,8 +281,11 @@ extension Agent {
     // Command lines for a request the grammar can't read by itself.
     func author(_ goal: String, unknown: String? = nil) async throws -> String {
         report("Mac model · planning")
+        // A request about another app needs no look at this one.
+        let front = desk.executor.elementApp().flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
+        if unknown == nil, try Blood.named(goal, model.names).allSatisfy({ $0 == front }) { try await desk.admit() }
         async let open = Task.detached { OpenWindow.list() }.value
-        _ = desk.observe()
+        _ = desk.scan()
         var scene = Scene(front: desk.screen.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "", said: memory.spoken)
         scene.controls = desk.screen.entries.sorted { $0.key < $1.key }.compactMap { _, entry in
             entry.actionable ? entry.name.map { "\($0) (\(entry.info.role.dropFirst(2)))" } : nil
@@ -318,7 +321,7 @@ extension Agent {
         if desk.mode == .dryRun { return nil }
         let deadline = ContinuousClock.now + desk.patience
         repeat {
-            _ = desk.observe()
+            _ = try await desk.observe()
             if desk.screen.entries.values.contains(where: \.actionable) { break }
             try await Task.sleep(for: .milliseconds(80))
         } while ContinuousClock.now < deadline
@@ -335,7 +338,7 @@ extension Agent {
         for step in [0, 16] { _ = try await desk.perform(.move(x: middle.x + step, y: middle.y + step)) }
         let deadline = ContinuousClock.now + .milliseconds(600)
         repeat {
-            _ = desk.observe()
+            _ = try await desk.observe()
             if let line = try await choose(goal, after: done, among: { $0.actionable && $0.name.map { !before.contains($0) } == true }) { return line }
             try await Task.sleep(for: .milliseconds(60))
         } while ContinuousClock.now < deadline
@@ -345,7 +348,7 @@ extension Agent {
     // The last click of a request may have opened a sheet, menu or dialog.
     func followUp(_ goal: String, _ step: String, before: Set<String>) async throws -> String? {
         guard desk.mode == .drive || desk.mode == .background, desk.answered, canPlan else { return nil }
-        _ = desk.observe()
+        _ = try await desk.observe()
         return try await choose(goal, after: step) { $0.actionable && $0.info.layer != nil && $0.name.map { !before.contains($0) } == true }
     }
 

@@ -38,7 +38,7 @@ import ScreenCaptureKit
 
     @MainActor static func meeting(_ pid: pid_t) async throws {
         let guide = Agent(mode: .guide, target: "TernMeeting") { print($0) }
-        let before = guide.desk.observe()
+        let before = guide.desk.scan()
         guard guide.desk.screen.pid == pid, before.contains("Microphone muted"),
               let target = guide.desk.screen.entries.first(where: {
                   $0.value.info.title == "Unmute" && $0.value.info.role == "AXButton"
@@ -47,7 +47,7 @@ import ScreenCaptureKit
         let reply = try await guide.run("Show me how to unmute myself in this meeting")
         let marks = Ink.shared.activeOverlay?.store.items ?? []
         guard marks.count == 1, marks.first?.spec.element == target,
-              reply.localizedCaseInsensitiveContains("unmute"), guide.desk.observe() == before else {
+              reply.localizedCaseInsensitiveContains("unmute"), guide.desk.scan() == before else {
             throw Problem("Expected an explanation and only the Unmute control marked, with no changes")
         }
         try checkpoint("pass meeting-guide")
@@ -57,7 +57,7 @@ import ScreenCaptureKit
         action.memory = guide.memory
         _ = try await action.run("Click that one")
         try await Task.sleep(for: .milliseconds(250))
-        guard action.desk.observe().contains("Microphone on"), action.desk.screen.pid == pid else {
+        guard action.desk.scan().contains("Microphone on"), action.desk.screen.pid == pid else {
             throw Problem("Expected exactly one Unmute and no other click")
         }
         print("Meeting readback · Microphone on")
@@ -68,7 +68,7 @@ import ScreenCaptureKit
         question.memory = action.memory
         let status = try await question.run("Look at this window. Is my microphone on or muted now? Reply with one word, On or Muted.")
         guard status.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased() == "on",
-              question.desk.observe().contains("Microphone on"), question.desk.screen.pid == pid else {
+              question.desk.scan().contains("Microphone on"), question.desk.screen.pid == pid else {
             throw Problem("Expected On after unmuting, with no further changes")
         }
         try checkpoint("pass meeting-read")
@@ -89,17 +89,17 @@ import ScreenCaptureKit
             Agent(mode: mode, target: "SlipFixture") { print($0) }
         }
         let control = agent(.background)
-        let before = control.desk.observe()
+        let before = control.desk.scan()
         guard let pid = control.desk.screen.pid, pid == Int32(CommandLine.arguments[1]),
               before.contains("No search yet") else { throw Problem("Expected the isolated fixture") }
         try checkpoint("start search")
         _ = try await control.run("Search for invoice then press Search")
         // The header can update before the accessibility tree includes the links.
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        var results = control.desk.observe()
+        var results = control.desk.scan()
         while !results.contains("Link invoice result 3"), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
-            results = control.desk.observe()
+            results = control.desk.scan()
         }
         guard (1...3).allSatisfy({ results.contains("Link invoice result \($0)") }),
               results.contains("Results for invoice"), results.contains("Nothing opened"),
@@ -126,7 +126,7 @@ import ScreenCaptureKit
               let tip = items.first(where: { $0.spec.shape == .arrow })?.place.points.last,
               !button.contains(tip), button.insetBy(dx:-7,dy:-7).contains(tip) else { throw Problem("Wrong overlay placement") }
         try await capture("guide",pid,overlay)
-        guard control.desk.observe() == results else { throw Problem("Guide changed the fixture") }
+        guard control.desk.scan() == results else { throw Problem("Guide changed the fixture") }
         try checkpoint("pass annotate")
         Ink.shared.clear()
         let follow = agent(.background)
@@ -134,25 +134,25 @@ import ScreenCaptureKit
         try checkpoint("start reference")
         _ = try await follow.run("Click that one")
         try await Task.sleep(for: .milliseconds(250))
-        let after = control.desk.observe()
+        let after = control.desk.scan()
         guard after.contains("Opened invoice result 2"), after.contains("Not sent") else { throw Problem("Wrong result after follow-up") }
         try checkpoint("pass reference")
         try await capture("result",pid)
         try checkpoint("start ordinal")
         _ = try await follow.run("Pick the third one")
         try await Task.sleep(for: .milliseconds(250))
-        let third = control.desk.observe()
+        let third = control.desk.scan()
         guard third.contains("Opened invoice result 3"), third.contains("Not sent") else { throw Problem("Wrong ordinal") }
         try checkpoint("pass ordinal")
         if CommandLine.arguments.contains("--planner") {
             let teacher = agent(.guide)
-            let state = control.desk.observe()
+            let state = control.desk.scan()
             try checkpoint("start teach")
             let lesson = try await teacher.run("Show me how to find an invoice.", forcePlanner: true)
             guard let overlay = Ink.shared.activeOverlay,
                   overlay.store.items.contains(where: { $0.spec.step == 1 && $0.spec.element == 1 }),
                   overlay.store.items.contains(where: { $0.spec.step == 2 && $0.spec.element == 2 }),
-                  lesson.lowercased().contains("invoice"), control.desk.observe() == state else {
+                  lesson.lowercased().contains("invoice"), control.desk.scan() == state else {
                 throw Problem("Lesson did not explain and mark the field and button")
             }
             try checkpoint("pass teach")
@@ -162,7 +162,7 @@ import ScreenCaptureKit
             try checkpoint("start recover")
             _ = try await recovered.run("Click the second invoice result")
             try await Task.sleep(for: .milliseconds(300))
-            let actual = control.desk.observe()
+            let actual = control.desk.scan()
             guard actual.contains("Opened invoice result 2"), actual.contains("Not sent") else {
                 throw Problem("Model recovery did not open the second result")
             }

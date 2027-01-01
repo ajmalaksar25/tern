@@ -263,7 +263,7 @@ extension Agent {
     func resolveControl(_ failure: Problem) async throws -> String {
         guard case let .control(op,label) = failure.lookup, canPlan else { throw failure }
         let oldPID = desk.screen.pid
-        _ = desk.observe()
+        _ = try await desk.observe()
         guard oldPID == desk.screen.pid else { throw failure }
         // IDs have no semantic order. Let the model select by visible name
         // and role, then map the choice back to its original AX reference.

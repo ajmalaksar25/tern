@@ -51,7 +51,7 @@ import FreefallCore
         let eye = agent()
         func shows(_ text: String) async throws -> Bool {
             for _ in 0..<20 {
-                if eye.desk.observe().contains(text) { return true }
+                if eye.desk.scan().contains(text) { return true }
                 try await Task.sleep(for: .milliseconds(50))
             }
             return false

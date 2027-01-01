@@ -78,7 +78,7 @@ struct Screen {
         guard let id = executor.elementApp(), let app = NSRunningApplication(processIdentifier: id) else { return }
         pid = id
         text = "\(app.localizedName ?? "App") \(mapping.shotW)x\(mapping.shotH)\n"
-        guard AXPermission.trusted else { return }
+        guard Access.allowed(id) else { text += "Tern isn’t allowed to read this app.\n"; return }
         if let silent = Desktop.silent(id) { text += silent + "\n"; return }
         let root = AXNode.application(pid: id)
         let focus = root.focused
@@ -182,7 +182,7 @@ struct Screen {
         guard let place = placement else { throw Problem("No drawing location") }
         if spec.shape == .erase { overlay.store.erase(touching: place.rect); return }
         if let pid = element?.pid ?? Apps.frontmost?.processIdentifier,
-           SecureFields.covers(place, shape: spec.shape, fields: SecureFields.rects(pid: pid)) {
+           Access.allowed(pid), SecureFields.covers(place, shape: spec.shape, fields: SecureFields.rects(pid: pid)) {
             throw Problem("Drawing overlaps a secure field")
         }
         try overlay.store.add(DrawItem(spec: spec, place: place, start: BuddyModel.now, onElement: element != nil), element: element)
@@ -214,6 +214,8 @@ final class InterruptiblePoster: EventPoster {
     private let downstream: EventPoster
     private var origin: (Double?, Double?)?
     private var pointer: (Double?, Double?)?
+    // When Tern itself last pressed Esc, so that it isn't taken for the user's.
+    nonisolated(unsafe) static var escaped: ContinuousClock.Instant?
 
     init(_ downstream: EventPoster) { self.downstream = downstream }
 
@@ -221,6 +223,7 @@ final class InterruptiblePoster: EventPoster {
         if Task.isCancelled, e.kind != .keyUp && e.kind != .mouseUp {
             guard e.kind == .mouseDrag, let origin, origin == (e.x, e.y) else { throw CancellationError() }
         }
+        if e.keyCode == 53 { Self.escaped = .now }
         try downstream.post(e, to: target)
         if e.x != nil && e.y != nil { pointer = (e.x, e.y) }
         if e.kind == .mouseDown { origin = pointer }
@@ -231,7 +234,6 @@ final class InterruptiblePoster: EventPoster {
 // One executor lives for the turn, so modifiers, focus and the last targeted
 // process survive between commands. Its methods run off the main run loop.
 final class Desktop {
-    static let permissionMessage = "Enable Tern in System Settings → Privacy & Security → Accessibility."
     let executor: Executor
     let map: Mapping
     let pointer: (x: Int, y: Int)
@@ -245,6 +247,8 @@ final class Desktop {
     var patience = Duration.zero
     // Live mode answers through the microphone's own engine instead.
     var say: (String) async -> Void = { await Ink.shared.speak($0) }
+    // Says that macOS is asking about an app, and nil once that is over.
+    var onAccess: ((String?) async -> Void)?
     // Asks before a send, delete or payment: what it is, what goes out and the app.
     var confirm: ((String, String, String) async -> Bool)?
     private var exposed = Set<pid_t>()
@@ -274,6 +278,10 @@ final class Desktop {
         _ = Self.wait
         let poster = mode == .drive || mode == .background ? InterruptiblePoster(CGEventPoster()) : nil
         executor = Executor(mode: mode, targetApp: target, poster: poster)
+        executor.menuBarPanelPID = {
+            guard Apps.menuBarPanelApp() != nil else { return nil }
+            return Self.panel(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+        }
         // Speech splits names. "quick time" and "text edit" are one app each.
         let exact = executor.resolveOpen
         executor.resolveOpen = { name in
@@ -300,9 +308,37 @@ final class Desktop {
         pointer = map.toShot(p.x, p.y) ?? (0,0)
     }
 
-    func observe() -> String {
+    // A menu bar app with an open panel gets the commands. A tooltip is no panel, and one can stay up for hours.
+    // AppKit puts tooltips two levels above menus.
+    static func panel(_ windows: [[String: Any]], app: (pid_t) -> (bundle: String?, accessory: Bool) = {
+        let app = NSRunningApplication(processIdentifier: $0)
+        return (app?.bundleIdentifier, app?.activationPolicy == .accessory)
+    }) -> pid_t? {
+        let tooltip = Int(CGWindowLevelForKey(.popUpMenuWindow)) + 2
+        let shown = windows.compactMap { window -> ScreenTableFilter.PanelWindow? in
+            guard let layer = window[kCGWindowLayer as String] as? Int, layer != tooltip,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            let owner = app(pid)
+            return .init(pid: pid, rect: rect, layer: layer, alpha: (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1,
+                         bundle: owner.bundle, accessory: owner.accessory)
+        }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &count)
+        return ScreenTableFilter.menuBarPanel(shown, displays: ids.prefix(Int(count)).map(CGDisplayBounds), menuBarHeight: 38,
+                                              front: Apps.frontmost?.processIdentifier, own: getpid())
+    }
+
+    func observe() async throws -> String {
+        try await admit()
+        return scan()
+    }
+
+    // Looks without asking for anything.
+    func scan() -> String {
         screen = Screen(executor, map)
-        if let pid = screen.pid, exposed.insert(pid).inserted, Executor.exposePage(of: pid) {
+        if let pid = screen.pid, Access.allowed(pid), exposed.insert(pid).inserted, Executor.exposePage(of: pid) {
             // Asked just now. Wait for the page to join the window's own controls.
             let bare = screen.entries.count, deadline = ContinuousClock.now + .milliseconds(800)
             while screen.entries.count <= bare && ContinuousClock.now < deadline {
@@ -346,12 +382,14 @@ final class Desktop {
         guard chunks.count == 3 else { throw Problem("Missing label") }
         let label = try JSONDecoder().decode(String.self, from: Data(chunks[2].utf8))
         let op = String(chunks[1])
-        _ = observe()
+        _ = try await observe()
+        // A preview never asks macOS, so it says what is in the way instead.
+        if let app = screen.pid.flatMap(NSRunningApplication.init), !Access.allowed(app.processIdentifier) { throw Problem(Access.refused(app.localizedName ?? "this app")) }
         var id = try Blood.match(label, screen.labels)
         let deadline = ContinuousClock.now + patience
         while id.isEmpty && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(80))
-            _ = observe()
+            _ = try await observe()
             id = try Blood.match(label, screen.labels)
         }
         if id == "?" && (op == "click" || op == "focus") {
@@ -423,7 +461,7 @@ final class Desktop {
         try Task.checkCancellation()
         if cmd.isMutating { lastRead = "" }
         if mode == .guide && !cmd.isGuideSafe { throw Problem("Guide only points and explains") }
-        if let id = cmd.element, screen.entries[id] == nil { _ = observe() }
+        if let id = cmd.element, screen.entries[id] == nil { _ = try await observe() }
         let entry = cmd.element.flatMap { screen.entries[$0] }
         if cmd.element != nil && entry == nil { throw Problem("Missing control. Refresh with list controls.") }
         if let onAction {
@@ -451,7 +489,7 @@ final class Desktop {
                 return lastRead
             default: break
             }
-            if cmd.isMutating, !AXPermission.trusted, cmd.verb != "open" { throw Problem(Self.permissionMessage) }
+            if cmd.isMutating, cmd.verb != "open" { try await admit() }
         }
         try Task.checkCancellation()
         answered = false
@@ -533,7 +571,7 @@ final class Desktop {
                 control = command
             }
             if what.isEmpty, typing, let field {
-                if screen.pid != pid || screen.entries.isEmpty { _ = observe() }
+                if screen.pid != pid || screen.entries.isEmpty { _ = try await observe() }
                 let sendable = try screen.entries.values.contains { try $0.actionable && Blood.consequence("click", $0.name ?? "") == "send" }
                 let about = [field.title, field.label, field.string("AXPlaceholderValue") ?? ""].joined(separator: " ")
                 what = try Blood.consequence(kind, target, field: about, typing: true, sendable: sendable)

@@ -270,8 +270,9 @@ extension Agent {
         memory.browser = name
         if op.action == "window" {
             if desk.mode == .dryRun { return "Would switch to an existing \(name) window" }
-            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first,
-                  let window = BrowserWindow(app: app).window else { throw Problem("No existing \(name) window.") }
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { throw Problem("No existing \(name) window.") }
+            try await desk.admit(app.processIdentifier)
+            guard let window = BrowserWindow(app: app).window else { throw Problem("No existing \(name) window.") }
             try Task.checkCancellation()
             guard app.activate(), window.perform(kAXRaiseAction) else { throw Problem("Couldn’t raise \(name).") }
             try await Task.sleep(for: .milliseconds(120))
@@ -288,7 +289,6 @@ extension Agent {
             _ = try await desk.perform(.open(target: url.absoluteString))
             checkpoint(submitted: true)
         } else {
-            guard AXPermission.trusted else { throw Problem(Desktop.permissionMessage) }
             if !new && NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty {
                 throw Problem("No existing \(name) window. Ask for a new tab.")
             }
@@ -296,7 +296,7 @@ extension Agent {
                 _ = try await desk.perform(.open(target: name))
             }
         }
-        let deadline = ContinuousClock.now + .seconds(3)
+        var deadline = ContinuousClock.now + .seconds(3)
         func active() -> NSRunningApplication? {
             guard let pid = executor.elementApp(), let app = NSRunningApplication(processIdentifier: pid),
                   app.bundleIdentifier == bundle else { return nil }
@@ -304,6 +304,10 @@ extension Agent {
         }
         while active() == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
         guard let app = active() else { throw Problem("Couldn’t confirm \(name) as the target.") }
+        // Opening an address needs no look inside the browser.
+        if ["visit", "find"].contains(op.action), !Access.allowed(app.processIdentifier) { return description }
+        try await desk.admit()
+        deadline = ContinuousClock.now + .seconds(3)
         let page = BrowserWindow(app: app)
         // A cold browser can be frontmost before its window is exposed to Accessibility.
         while page.window == nil && ContinuousClock.now < deadline {

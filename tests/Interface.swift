@@ -28,8 +28,9 @@
 
     @MainActor static func main() throws {
         _ = NSApplication.shared
-        let suite = "local.slipstream.test.\(UUID())"
+        let suite = "local.tern.interface-test"
         let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         let library = CommandLibrary(defaults: defaults)
         NSApp.mainMenu = NSMenu() // A regular app can start with an existing menu.
@@ -38,8 +39,7 @@
         precondition(items.contains { $0.keyEquivalent == "q" && $0.action == #selector(NSApplication.terminate(_:)) })
         precondition(items.contains { $0.keyEquivalent == "w" && $0.action == #selector(NSWindow.performClose(_:)) })
         precondition(Set(["1", "2", "3", ",", "f", "k"]).isSubset(of: Set(items.map(\.keyEquivalent))))
-        precondition(Set(OnboardingPermission.allCases.map { $0.info.pane }) ==
-                     ["Accessibility", "ScreenCapture", "Microphone", "ListenEvent"])
+        precondition(OnboardingPermission.needed.map { $0.info.pane } == ["Microphone", "Accessibility", "ScreenCapture"])
         precondition(library.learn("When I say one set, I mean WhatsApp.") != nil)
         precondition(CommandLibrary(defaults: defaults).vocabulary.apply("Open one set") == "Open WhatsApp")
         precondition(library.learn("Type when I say X I mean Y") == nil)
@@ -122,8 +122,15 @@
         precondition(CommandLibrary(defaults: defaults).modifiers == "⌘⌥")
         try render(view, "Settings", 760, 500)
         library.section = "Permissions"
-        try render(view, "Permissions", 660, 400, dark: true)
-        try render(view, "PermissionsLight", 760, 500)
+        let check = Access.check
+        for (name, everywhere) in [("Permissions", true), ("PermissionsSome", false)] {
+            Access.check = { _, _ in everywhere }
+            precondition(OnboardingPermission.accessibility.partly == (!everywhere && AXPermission.trusted))
+            try render(view, name, 660, 400, dark: true)
+            try render(view, name + "Light", 760, 500)
+            try render(SetupSteps(permission: .accessibility), name + "Steps", 320, 330, dark: everywhere)
+        }
+        Access.check = check
         try testVocabulary()
         library.section = "Dictionary"
         library.phrase = "sky right"
